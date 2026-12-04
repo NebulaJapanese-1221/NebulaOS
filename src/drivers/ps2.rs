@@ -71,6 +71,17 @@ pub fn enable_mouse_port() -> Result<(), Error> {
     write_command(0xA8)
 }
 
+pub fn enable_controller_irqs(mouse_enabled: bool) -> Result<(), Error> {
+    write_command(0x20)?;
+    let mut config = read_response(false)?;
+    config |= 0x01;
+    if mouse_enabled {
+        config |= 0x02;
+    }
+    write_command(0x60)?;
+    write_data(config)
+}
+
 pub fn write_device(auxiliary: bool, value: u8) -> Result<(), Error> {
     if auxiliary {
         write_command(0xD4)?;
@@ -80,14 +91,6 @@ pub fn write_device(auxiliary: bool, value: u8) -> Result<(), Error> {
 
 pub fn read_device_response(auxiliary: bool) -> Result<u8, Error> {
     read_response(auxiliary)
-}
-
-pub fn try_read_device_byte(auxiliary: bool) -> Option<u8> {
-    let status = unsafe { read_port(STATUS_PORT) };
-    if status & 0x01 == 0 || (status & 0x20 != 0) != auxiliary {
-        return None;
-    }
-    Some(unsafe { read_port(DATA_PORT) })
 }
 
 fn write_command(value: u8) -> Result<(), Error> {

@@ -36,6 +36,33 @@ impl VirtualMemory {
         true
     }
 
+    pub fn unmap_page(&mut self, virtual_address: u64, frames: &mut FrameAllocator<'_>) -> Result<u64, ()> {
+        if virtual_address % PAGE_SIZE != 0 {
+            return Err(());
+        }
+        let physical = unsafe { self.unmap_page_inner(virtual_address) }.ok_or(())?;
+        frames.deallocate_frame(physical).map_err(|_| ())?;
+        Ok(physical)
+    }
+
+    unsafe fn unmap_page_inner(&mut self, virtual_address: u64) -> Option<u64> {
+        let pml4_index = ((virtual_address >> 39) & 0x1FF) as usize;
+        let pdpt_index = ((virtual_address >> 30) & 0x1FF) as usize;
+        let pd_index = ((virtual_address >> 21) & 0x1FF) as usize;
+        let pt_index = ((virtual_address >> 12) & 0x1FF) as usize;
+        let pdpt = table_from_entry(self.pml4.add(pml4_index))?;
+        let directory = table_from_entry(pdpt.add(pdpt_index))?;
+        let table = table_from_entry(directory.add(pd_index))?;
+        let entry = table.add(pt_index);
+        let old = ptr::read_volatile(entry);
+        if old & 1 == 0 {
+            return None;
+        }
+        ptr::write_volatile(entry, 0);
+        asm!("invlpg [{}]", in(reg) virtual_address, options(nostack, preserves_flags));
+        Some(old & PAGE_TABLE_ADDRESS_MASK)
+    }
+
     unsafe fn map_page(
         &mut self,
         virtual_address: u64,
@@ -69,4 +96,9 @@ unsafe fn child_table(entry: *mut u64, frames: &mut FrameAllocator<'_>) -> Optio
     ptr::write_bytes(frame as *mut u8, 0, PAGE_SIZE as usize);
     ptr::write_volatile(entry, frame | PRESENT_WRITABLE);
     Some(frame as *mut u64)
+}
+
+unsafe fn table_from_entry(entry: *mut u64) -> Option<*mut u64> {
+    let value = ptr::read_volatile(entry);
+    (value & 1 != 0).then_some((value & PAGE_TABLE_ADDRESS_MASK) as *mut u64)
 }

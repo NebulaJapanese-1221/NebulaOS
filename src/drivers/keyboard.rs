@@ -1,4 +1,5 @@
 use super::ps2::{self, Error};
+use crate::kernel::interrupts;
 
 pub struct Keyboard {
     extended: bool,
@@ -31,7 +32,7 @@ impl Keyboard {
 
     pub fn poll_event(&mut self) -> Option<KeyEvent> {
         loop {
-            let byte = ps2::try_read_device_byte(false)?;
+            let byte = interrupts::keyboard_byte()?;
             if byte == 0xE0 {
                 self.extended = true;
                 continue;

@@ -1,4 +1,5 @@
 use super::ps2::{self, Error};
+use crate::kernel::interrupts;
 
 pub struct Mouse {
     packet: [u8; 4],
@@ -37,7 +38,7 @@ impl Mouse {
 
     pub fn poll_event(&mut self) -> Option<MouseEvent> {
         loop {
-            let byte = ps2::try_read_device_byte(true)?;
+            let byte = interrupts::mouse_byte()?;
             if self.packet_index == 0 && byte & 0x08 == 0 {
                 continue;
             }

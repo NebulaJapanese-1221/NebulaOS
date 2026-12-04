@@ -44,6 +44,8 @@ extern kernel_main
 extern kernel_exception_dispatch
 global exception_stub_table
 global exception_tss_descriptor
+global irq_stub_table
+extern kernel_irq_dispatch
 
 _start:
     cli
@@ -217,4 +219,76 @@ exception_stub_table:
 %rep 32
     dq exception_stub_%+vector
 %assign vector vector + 1
+%endrep
+
+%macro IRQ_STUB 1
+global irq_stub_%1
+irq_stub_%1:
+    push qword 0
+    push qword (32 + %1)
+    jmp irq_common
+%endmacro
+
+IRQ_STUB 0
+IRQ_STUB 1
+IRQ_STUB 2
+IRQ_STUB 3
+IRQ_STUB 4
+IRQ_STUB 5
+IRQ_STUB 6
+IRQ_STUB 7
+IRQ_STUB 8
+IRQ_STUB 9
+IRQ_STUB 10
+IRQ_STUB 11
+IRQ_STUB 12
+IRQ_STUB 13
+IRQ_STUB 14
+IRQ_STUB 15
+
+irq_common:
+    cld
+    push rax
+    push rbx
+    push rcx
+    push rdx
+    push rbp
+    push rsi
+    push rdi
+    push r8
+    push r9
+    push r10
+    push r11
+    push r12
+    push r13
+    push r14
+    push r15
+    mov rdi, [rsp + 120]
+    mov r12, rsp
+    and rsp, -16
+    call kernel_irq_dispatch
+    mov rsp, r12
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop r11
+    pop r10
+    pop r9
+    pop r8
+    pop rdi
+    pop rsi
+    pop rbp
+    pop rdx
+    pop rcx
+    pop rbx
+    pop rax
+    add rsp, 16
+    iretq
+
+irq_stub_table:
+%assign irq 0
+%rep 16
+    dq irq_stub_%+irq
+%assign irq irq + 1
 %endrep

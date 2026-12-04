@@ -8,6 +8,7 @@ pub struct FrameAllocator<'a> {
     memory_map: MemoryMap<'a>,
     reserved: [MemoryRegion; 3],
     cursor: u64,
+    free_head: u64,
 }
 
 impl<'a> FrameAllocator<'a> {
@@ -30,10 +31,17 @@ impl<'a> FrameAllocator<'a> {
             memory_map,
             reserved: [kernel, boot_info, framebuffer_region],
             cursor: LOW_MEMORY_END,
+            free_head: 0,
         }
     }
 
     pub fn allocate_frame(&mut self) -> Option<u64> {
+        if self.free_head != 0 {
+            let frame = self.free_head;
+            self.free_head = unsafe { (frame as *const u64).read_volatile() };
+            return Some(frame);
+        }
+
         for region in self.memory_map.iter() {
             if region.kind != 1 || region.length == 0 {
                 continue;
@@ -71,6 +79,32 @@ impl<'a> FrameAllocator<'a> {
 
         self.cursor = IDENTITY_MAP_END;
         None
+    }
+
+    pub fn deallocate_frame(&mut self, frame: u64) -> Result<(), ()> {
+        if frame < LOW_MEMORY_END || frame >= IDENTITY_MAP_END || frame % PAGE_SIZE != 0 {
+            return Err(());
+        }
+        let is_usable_ram = self.memory_map.iter().any(|region| {
+            region.kind == 1
+                && frame >= region.base
+                && frame.checked_add(PAGE_SIZE).is_some_and(|end| end <= region.base.saturating_add(region.length))
+        });
+        if !is_usable_ram {
+            return Err(());
+        }
+
+        let mut current = self.free_head;
+        while current != 0 {
+            if current == frame {
+                return Err(());
+            }
+            current = unsafe { (current as *const u64).read_volatile() };
+        }
+
+        unsafe { (frame as *mut u64).write_volatile(self.free_head); }
+        self.free_head = frame;
+        Ok(())
     }
 }
 

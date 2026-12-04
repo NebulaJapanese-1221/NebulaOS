@@ -11,7 +11,7 @@ const DOUBLE_FAULT_STACK_SIZE: usize = 16 * 1024;
 
 #[repr(C, packed)]
 #[derive(Clone, Copy)]
-struct IdtEntry {
+pub(crate) struct IdtEntry {
     offset_low: u16,
     selector: u16,
     ist: u8,
@@ -43,6 +43,23 @@ impl IdtEntry {
             reserved: 0,
         }
     }
+}
+
+pub(crate) fn make_interrupt_gate(handler: u64) -> IdtEntry {
+    IdtEntry::interrupt(handler, 0)
+}
+
+pub(crate) unsafe fn idt_entries() -> *mut IdtEntry {
+    ptr::addr_of_mut!(IDT).cast::<IdtEntry>()
+}
+
+pub(crate) unsafe fn load_idt() {
+    let base = ptr::addr_of_mut!(IDT).cast::<IdtEntry>();
+    let pointer = IdtPointer {
+        limit: (size_of::<IdtEntry>() * IDT_ENTRIES - 1) as u16,
+        base: base as u64,
+    };
+    asm!("lidt [{}]", in(reg) &pointer, options(readonly, nostack, preserves_flags));
 }
 
 #[repr(C, packed)]

@@ -39,6 +39,7 @@ extern "C" {
 pub extern "C" fn kernel_main(boot_magic: u32, boot_info: *const u8) -> ! {
     kernel::serial::initialize();
     unsafe { kernel::exceptions::initialize(); }
+    unsafe { kernel::interrupts::initialize(); }
     serial_write(b"NebulaOS kernel online\r\n");
     serial_write(b"IDT exception handlers installed\r\n");
 
@@ -137,16 +138,21 @@ pub extern "C" fn kernel_main(boot_magic: u32, boot_info: *const u8) -> ! {
         }
     };
 
+    if drivers::enable_interrupts(mouse.is_some()).is_ok() {
+        kernel::interrupts::enable();
+        serial_write(b"PIC, PIT and PS/2 IRQs enabled\r\n");
+    } else {
+        serial_write(b"PS/2 IRQ mode unavailable\r\n");
+    }
+
     serial_write(b"System initialization complete; starting 10-second progress.\r\n");
     for step in 1..=10u8 {
-        pit_wait_one_second();
+        kernel::interrupts::wait_ticks(100);
         if let Some(screen) = display.as_mut() {
             userspace::desktop::render_boot_progress(screen, step * 10);
         }
     }
-    pit_wait_50ms();
-    pit_wait_50ms();
-    pit_wait_50ms();
+    kernel::interrupts::wait_ticks(15);
 
     if let Some(screen) = display.as_mut() {
         userspace::desktop::render(screen, &window_manager, &settings);
@@ -189,7 +195,7 @@ pub extern "C" fn kernel_main(boot_magic: u32, boot_info: *const u8) -> ! {
                 }
             }
         }
-        unsafe { asm!("pause", options(nomem, nostack, preserves_flags)); }
+        unsafe { asm!("hlt", options(nomem, nostack)); }
     }
 }
 
@@ -210,32 +216,6 @@ fn serial_write_byte(byte: u8) {
             asm!("pause", options(nomem, nostack, preserves_flags));
         }
         write_port(COM1, byte);
-    }
-}
-
-fn pit_wait_one_second() {
-    for _ in 0..20 {
-        pit_wait_50ms();
-    }
-}
-
-fn pit_wait_50ms() {
-    const PIT_CHANNEL_2: u16 = 0x42;
-    const PIT_COMMAND: u16 = 0x43;
-    const SPEAKER_PORT: u16 = 0x61;
-    const DIVISOR: u16 = 59_659;
-
-    unsafe {
-        let speaker = read_port(SPEAKER_PORT) & !0x02;
-        write_port(SPEAKER_PORT, speaker & !0x01);
-        write_port(PIT_COMMAND, 0xB0);
-        write_port(PIT_CHANNEL_2, DIVISOR as u8);
-        write_port(PIT_CHANNEL_2, (DIVISOR >> 8) as u8);
-        write_port(SPEAKER_PORT, speaker | 0x01);
-
-        while read_port(SPEAKER_PORT) & 0x20 == 0 {
-            asm!("pause", options(nomem, nostack, preserves_flags));
-        }
     }
 }
 
