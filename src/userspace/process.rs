@@ -1,8 +1,6 @@
 use crate::kernel::memory::frame_allocator::FrameAllocator;
-use crate::kernel::memory::virtual_memory::{VirtualMemory, KERNEL_HEAP_START};
+use crate::kernel::memory::virtual_memory::VirtualMemory;
 
-pub const USER_CODE_SELECTOR: u64 = 0x2B;
-pub const USER_DATA_SELECTOR: u64 = 0x33;
 pub const USER_ADDRESS_START: u64 = 0x0000_4000_0000_0000;
 pub const USER_ADDRESS_END: u64 = USER_ADDRESS_START + 0x4000_0000;
 const ELF_HEADER_SIZE: usize = 64;
@@ -81,6 +79,7 @@ impl<'a> ElfImage<'a> {
 
         let image = Self { bytes, entry, program_offset, program_entry_size, program_count };
         let mut has_load_segment = false;
+        let mut entry_is_executable = false;
         for index in 0..program_count {
             if let Some(segment) = image.load_segment(index)? {
                 let file_end = segment.offset.checked_add(segment.file_size).ok_or(ElfError::InvalidHeader)?;
@@ -94,10 +93,19 @@ impl<'a> ElfImage<'a> {
                     return Err(ElfError::InvalidAddress);
                 }
                 has_load_segment = true;
+                if segment.flags & 1 != 0
+                    && entry >= segment.virtual_address
+                    && entry < memory_end
+                {
+                    entry_is_executable = true;
+                }
             }
         }
         if !has_load_segment {
             return Err(ElfError::NoLoadSegments);
+        }
+        if !entry_is_executable {
+            return Err(ElfError::InvalidAddress);
         }
         Ok(image)
     }
@@ -165,7 +173,6 @@ pub fn load_elf(
     }
 
     let _ = pid;
-    let _ = KERNEL_HEAP_START;
     Ok(Process {
         pid,
         entry: image.entry(),
@@ -238,8 +245,8 @@ pub extern "C" fn kernel_syscall_dispatch(registers: *mut SyscallRegisters) {
         1 => {
             let address = registers.rdi;
             let length = registers.rsi.min(1024) as usize;
-            let end = address.saturating_add(length as u64);
-            if address >= USER_ADDRESS_START && end <= USER_ADDRESS_END && end >= address {
+            let virtual_memory = unsafe { VirtualMemory::from_boot_tables() };
+            if virtual_memory.is_user_range_mapped(address, length) {
                 let bytes = unsafe { core::slice::from_raw_parts(address as *const u8, length) };
                 crate::kernel::serial::write(bytes);
                 registers.rax = length as u64;
@@ -288,10 +295,12 @@ fn read_u64(bytes: &[u8], offset: usize) -> Result<u64, ElfError> {
     ]))
 }
 
+#[allow(dead_code)]
 extern "C" {
     fn enter_user_mode(entry: u64, stack: u64) -> !;
 }
 
+#[allow(dead_code)]
 pub unsafe fn enter(process: Process) -> ! {
     enter_user_mode(process.entry, process.user_stack)
 }

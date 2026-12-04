@@ -101,6 +101,11 @@ pub unsafe fn enable_ps2_irqs(mouse_present: bool) {
     outb(PIC2_DATA, slave_mask);
 }
 
+pub unsafe fn enable_timer_only() {
+    outb(PIC1_DATA, 0xF8);
+    outb(PIC2_DATA, 0xFF);
+}
+
 pub fn enable() {
     unsafe { asm!("sti", options(nomem, nostack)); }
 }

@@ -65,6 +65,40 @@ impl VirtualMemory {
         unsafe { self.map_page(virtual_address, physical_address, frames, PRESENT_WRITABLE | USER_ACCESSIBLE) }
     }
 
+    pub fn is_user_range_mapped(&self, address: u64, length: usize) -> bool {
+        let Some(end) = address.checked_add(length as u64) else { return false };
+        if address < 0x0000_4000_0000_0000 || end > 0x0000_8000_0000_0000 || end < address {
+            return false;
+        }
+        if length == 0 {
+            return true;
+        }
+        let first = address & !(PAGE_SIZE - 1);
+        let last = (end - 1) & !(PAGE_SIZE - 1);
+        let mut page = first;
+        loop {
+            if !unsafe { self.is_user_page_mapped(page) } {
+                return false;
+            }
+            if page == last {
+                return true;
+            }
+            page += PAGE_SIZE;
+        }
+    }
+
+    unsafe fn is_user_page_mapped(&self, virtual_address: u64) -> bool {
+        let pml4_index = ((virtual_address >> 39) & 0x1FF) as usize;
+        let pdpt_index = ((virtual_address >> 30) & 0x1FF) as usize;
+        let pd_index = ((virtual_address >> 21) & 0x1FF) as usize;
+        let pt_index = ((virtual_address >> 12) & 0x1FF) as usize;
+        let Some(pdpt) = table_from_entry(self.pml4.add(pml4_index)) else { return false };
+        let Some(directory) = table_from_entry(pdpt.add(pdpt_index)) else { return false };
+        let Some(table) = table_from_entry(directory.add(pd_index)) else { return false };
+        let flags = ptr::read_volatile(table.add(pt_index));
+        flags & 0x005 == 0x005
+    }
+
     pub fn unmap_page(&mut self, virtual_address: u64, frames: &mut FrameAllocator<'_>) -> Result<u64, ()> {
         if virtual_address % PAGE_SIZE != 0 {
             return Err(());

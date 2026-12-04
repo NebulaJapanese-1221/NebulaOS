@@ -158,6 +158,8 @@ pub extern "C" fn kernel_exception_dispatch(
     fault_address: u64,
     registers: *const u64,
 ) -> ! {
+    super::log::record_exception(vector, error, rip, fault_address);
+    super::fault_screen::render(vector, error, rip, fault_address, registers);
     serial::write(b"\r\nCPU EXCEPTION vector=");
     serial::write_hex(vector);
     serial::write(b" error=");
@@ -178,7 +180,6 @@ pub extern "C" fn kernel_exception_dispatch(
         serial::write_hex(unsafe { registers.add(offset).read() });
     }
     serial::write(b"\r\nSystem halted\r\n");
-    super::fault_screen::render(vector, error, rip, fault_address);
     loop {
         unsafe { asm!("cli; hlt", options(nomem, nostack)); }
     }

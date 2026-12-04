@@ -21,6 +21,7 @@ use kernel::memory::heap::KernelHeapAllocator;
 use kernel::memory::virtual_memory::{VirtualMemory, KERNEL_HEAP_SIZE, KERNEL_HEAP_START};
 use userspace::apps::settings::SettingsApp;
 use userspace::apps::terminal::TerminalApp;
+use userspace::process::{self, ProcessTable, USER_ADDRESS_END, USER_ADDRESS_START};
 use userspace::desktop::window_manager::WindowManager;
 use drivers::keyboard::Keyboard;
 use drivers::mouse::Mouse;
@@ -127,6 +128,64 @@ pub extern "C" fn kernel_main(boot_magic: u32, boot_info: *const u8) -> ! {
         halt();
     }
 
+    let mut elf_probe = [0u8; 121];
+    elf_probe[..4].copy_from_slice(b"\x7fELF");
+    elf_probe[4] = 2;
+    elf_probe[5] = 1;
+    elf_probe[6] = 1;
+    elf_probe[16..18].copy_from_slice(&2u16.to_le_bytes());
+    elf_probe[18..20].copy_from_slice(&62u16.to_le_bytes());
+    elf_probe[20..24].copy_from_slice(&1u32.to_le_bytes());
+    let user_entry = USER_ADDRESS_START + 0x1000;
+    elf_probe[24..32].copy_from_slice(&user_entry.to_le_bytes());
+    elf_probe[32..40].copy_from_slice(&64u64.to_le_bytes());
+    elf_probe[52..54].copy_from_slice(&64u16.to_le_bytes());
+    elf_probe[54..56].copy_from_slice(&56u16.to_le_bytes());
+    elf_probe[56..58].copy_from_slice(&1u16.to_le_bytes());
+    elf_probe[64..68].copy_from_slice(&1u32.to_le_bytes());
+    elf_probe[68..72].copy_from_slice(&5u32.to_le_bytes());
+    elf_probe[72..80].copy_from_slice(&120u64.to_le_bytes());
+    elf_probe[80..88].copy_from_slice(&user_entry.to_le_bytes());
+    elf_probe[96..104].copy_from_slice(&1u64.to_le_bytes());
+    elf_probe[104..112].copy_from_slice(&4096u64.to_le_bytes());
+    elf_probe[112..120].copy_from_slice(&4096u64.to_le_bytes());
+    elf_probe[120] = 0xC3;
+    let loaded_process = match process::load_elf(&elf_probe, 1, &mut frames, &mut virtual_memory) {
+        Ok(process) => process,
+        Err(_) => {
+            serial_write(b"ELF loader smoke test failed\r\n");
+            halt();
+        }
+    };
+    let loaded_byte = unsafe { (loaded_process.entry as *const u8).read_volatile() };
+    let user_mapping_valid = virtual_memory.is_user_range_mapped(loaded_process.entry, 1)
+        && virtual_memory.is_user_range_mapped(loaded_process.user_stack - 1, 1);
+    let mut process_table = ProcessTable::new();
+    let pid = match process_table.spawn(loaded_process.entry, loaded_process.user_stack) {
+        Ok(pid) => pid,
+        Err(_) => {
+            serial_write(b"Process table smoke test failed\r\n");
+            halt();
+        }
+    };
+    let scheduled = process_table.next_ready();
+    if loaded_byte != 0xC3 || !user_mapping_valid || scheduled.is_none_or(|process| process.pid != pid) {
+        serial_write(b"ELF mapping or scheduler smoke test failed\r\n");
+        halt();
+    }
+    process_table.mark_exited(pid);
+    let stack_start = USER_ADDRESS_END - 4 * 4096;
+    let mut pages_reclaimed = true;
+    pages_reclaimed &= virtual_memory.unmap_page(user_entry, &mut frames).is_ok();
+    for index in 0..4u64 {
+        pages_reclaimed &= virtual_memory.unmap_page(stack_start + index * 4096, &mut frames).is_ok();
+    }
+    if !pages_reclaimed {
+        serial_write(b"User process cleanup failed\r\n");
+        halt();
+    }
+    serial_write(b"ELF loader, user mappings and process-table scheduler: ready\r\n");
+
     let mut display = framebuffer.and_then(|info| unsafe { FramebufferWriter::new(info) });
     if let Some(info) = framebuffer.filter(|_| display.is_some()) {
         kernel::fault_screen::register(info);
@@ -170,11 +229,12 @@ pub extern "C" fn kernel_main(boot_magic: u32, boot_info: *const u8) -> ! {
     };
 
     if drivers::enable_interrupts(mouse.is_some()).is_ok() {
-        kernel::interrupts::enable();
         serial_write(b"PIC, PIT and PS/2 IRQs enabled\r\n");
     } else {
+        unsafe { kernel::interrupts::enable_timer_only(); }
         serial_write(b"PS/2 IRQ mode unavailable\r\n");
     }
+    kernel::interrupts::enable();
 
     serial_write(b"System initialization complete; starting 10-second progress.\r\n");
     for step in 1..=10u8 {
@@ -197,7 +257,12 @@ pub extern "C" fn kernel_main(boot_magic: u32, boot_info: *const u8) -> ! {
             if let Some(event) = keyboard.poll_event() {
                 if event.pressed && !event.extended {
                     if let Some(byte) = event.ascii {
-                        if !window_manager.handle_key(byte, &mut terminal) {
+                        if window_manager.handle_key(byte, &mut terminal) {
+                            if let Some(screen) = display.as_mut() {
+                                userspace::desktop::render(screen, &window_manager, &settings, &terminal);
+                                screen.present();
+                            }
+                        } else {
                             serial_write_byte(byte);
                         }
                     } else if event.scancode == 0x01 {
@@ -273,7 +338,7 @@ fn halt() -> ! {
 #[panic_handler]
 fn panic(_info: &PanicInfo) -> ! {
     kernel::log::record_panic(_info);
+    kernel::fault_screen::render(u64::MAX, 0, 0, 0, core::ptr::null());
     kernel::serial::write(b"\r\nKernel panic; see emergency screen and log buffer\r\n");
-    kernel::fault_screen::render(u64::MAX, 0, 0, 0);
     halt()
 }

@@ -27,6 +27,29 @@ pub fn record_panic(info: &core::panic::PanicInfo<'_>) {
     let _ = writeln!(writer, "\r\nKERNEL PANIC: {}", info);
 }
 
+pub fn record_exception(vector: u64, error: u64, rip: u64, fault_address: u64) {
+    record(b"\r\nFAULT vector=");
+    record_hex(vector);
+    record(b" error=");
+    record_hex(error);
+    record(b" rip=");
+    record_hex(rip);
+    if vector == 14 {
+        record(b" cr2=");
+        record_hex(fault_address);
+    }
+    record(b"\r\n");
+}
+
+pub fn record_hex(value: u64) {
+    record(b"0x");
+    for shift in (0..16).rev() {
+        let digit = ((value >> (shift * 4)) & 0xF) as u8;
+        let byte = if digit < 10 { b'0' + digit } else { b'A' + digit - 10 };
+        record(&[byte]);
+    }
+}
+
 struct LogWriter;
 
 impl Write for LogWriter {
