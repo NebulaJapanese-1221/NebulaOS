@@ -1,0 +1,179 @@
+#![no_std]
+#![no_main]
+
+use core::arch::asm;
+use core::panic::PanicInfo;
+
+#[path = "../drivers/mod.rs"]
+mod drivers;
+#[path = "mod.rs"]
+mod kernel;
+
+use kernel::boot_info::MemoryRegion;
+use kernel::frame_allocator::FrameAllocator;
+use kernel::framebuffer::FramebufferWriter;
+use drivers::keyboard::Keyboard;
+use drivers::mouse::Mouse;
+
+const MULTIBOOT2_BOOTLOADER_MAGIC: u32 = 0x36D76289;
+const COM1: u16 = 0x3F8;
+
+extern "C" {
+    static __kernel_start: u8;
+    static __kernel_end: u8;
+}
+
+#[no_mangle]
+pub extern "C" fn kernel_main(boot_magic: u32, boot_info: *const u8) -> ! {
+    serial_initialize();
+    serial_write(b"NebulaOS kernel online\r\n");
+
+    if boot_magic != MULTIBOOT2_BOOTLOADER_MAGIC {
+        serial_write(b"Boot protocol error: unexpected loader signature\r\n");
+        halt();
+    }
+
+    serial_write(b"Boot protocol: Multiboot2\r\n");
+    let boot_info = match unsafe { kernel::BootInfo::parse(boot_info) } {
+        Ok(info) => info,
+        Err(_) => {
+            serial_write(b"Boot info parse failed\r\n");
+            halt();
+        }
+    };
+
+    serial_write(b"Boot info parsed; memory map available\r\n");
+
+    let kernel_start = core::ptr::addr_of!(__kernel_start) as u64;
+    let kernel_end = core::ptr::addr_of!(__kernel_end) as u64;
+    let kernel_region = MemoryRegion {
+        base: kernel_start,
+        length: kernel_end.saturating_sub(kernel_start),
+        kind: 0,
+    };
+    let framebuffer = boot_info.framebuffer();
+    let mut frames = FrameAllocator::new(
+        boot_info.memory_map(),
+        kernel_region,
+        boot_info.reserved_region(),
+        framebuffer,
+    );
+    if frames.allocate_frame().is_some() {
+        serial_write(b"Physical frame allocator: ready\r\n");
+    } else {
+        serial_write(b"Physical frame allocator: no frame available\r\n");
+    }
+
+    if let Some(info) = framebuffer {
+        if let Some(mut screen) = unsafe { FramebufferWriter::new(info) } {
+            screen.draw_status_panel();
+            serial_write(b"Framebuffer status panel rendered\r\n");
+        } else {
+            serial_write(b"Framebuffer is outside the identity map\r\n");
+        }
+    } else {
+        serial_write(b"No supported RGB framebuffer\r\n");
+    }
+
+    let mut keyboard = match Keyboard::initialize() {
+        Ok(keyboard) => {
+            serial_write(b"PS/2 keyboard ready\r\n");
+            Some(keyboard)
+        }
+        Err(_) => {
+            serial_write(b"PS/2 keyboard unavailable\r\n");
+            None
+        }
+    };
+    let mut mouse = match Mouse::initialize() {
+        Ok(mouse) => {
+            serial_write(b"PS/2 mouse ready\r\n");
+            Some(mouse)
+        }
+        Err(_) => {
+            serial_write(b"PS/2 mouse unavailable\r\n");
+            None
+        }
+    };
+
+    serial_write(b"Polling input; typed keys are echoed to serial.\r\n");
+    let mut pointer_x = 400i32;
+    let mut pointer_y = 300i32;
+    let mut pointer_buttons = 0u8;
+    loop {
+        if let Some(keyboard) = keyboard.as_mut() {
+            if let Some(event) = keyboard.poll_event() {
+                if event.pressed && !event.extended {
+                    if let Some(byte) = event.ascii {
+                        serial_write_byte(byte);
+                    } else if event.scancode == 0x01 {
+                        serial_write_byte(0x1B);
+                    }
+                }
+            }
+        }
+        if let Some(mouse) = mouse.as_mut() {
+            if let Some(event) = mouse.poll_event() {
+                pointer_x = (pointer_x + event.delta_x as i32).clamp(0, 799);
+                pointer_y = (pointer_y + event.delta_y as i32).clamp(0, 599);
+                pointer_buttons = event.buttons;
+            }
+        }
+        let _pointer_state = (pointer_x, pointer_y, pointer_buttons);
+        unsafe { asm!("pause", options(nomem, nostack, preserves_flags)); }
+    }
+}
+
+fn serial_initialize() {
+    unsafe {
+        write_port(COM1 + 1, 0x00);
+        write_port(COM1 + 3, 0x80);
+        write_port(COM1, 0x03);
+        write_port(COM1 + 1, 0x00);
+        write_port(COM1 + 3, 0x03);
+        write_port(COM1 + 2, 0xC7);
+        write_port(COM1 + 4, 0x0B);
+    }
+}
+
+fn serial_write(bytes: &[u8]) {
+    for &byte in bytes {
+        unsafe {
+            while read_port(COM1 + 5) & 0x20 == 0 {
+                asm!("pause", options(nomem, nostack, preserves_flags));
+            }
+            write_port(COM1, byte);
+        }
+    }
+}
+
+fn serial_write_byte(byte: u8) {
+    unsafe {
+        while read_port(COM1 + 5) & 0x20 == 0 {
+            asm!("pause", options(nomem, nostack, preserves_flags));
+        }
+        write_port(COM1, byte);
+    }
+}
+
+unsafe fn write_port(port: u16, value: u8) {
+    asm!("out dx, al", in("dx") port, in("al") value, options(nomem, nostack, preserves_flags));
+}
+
+unsafe fn read_port(port: u16) -> u8 {
+    let value: u8;
+    asm!("in al, dx", in("dx") port, out("al") value, options(nomem, nostack, preserves_flags));
+    value
+}
+
+fn halt() -> ! {
+    loop {
+        unsafe { asm!("cli; hlt", options(nomem, nostack)); }
+    }
+}
+
+#[panic_handler]
+fn panic(_info: &PanicInfo) -> ! {
+    serial_write(b"Kernel panic\r\n");
+    halt()
+}

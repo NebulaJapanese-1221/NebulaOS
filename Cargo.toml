@@ -5,7 +5,7 @@ edition = "2021"
 
 [[bin]]
 name = "nebulaos"
-path = "src/main.rs"
+path = "src/kernel/main.rs"
 test = false
 bench = false
 

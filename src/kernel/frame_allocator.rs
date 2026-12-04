@@ -1,0 +1,79 @@
+use super::boot_info::{FramebufferInfo, MemoryMap, MemoryRegion};
+
+const PAGE_SIZE: u64 = 4096;
+const LOW_MEMORY_END: u64 = 0x10_0000;
+const IDENTITY_MAP_END: u64 = 1u64 << 32;
+
+pub struct FrameAllocator<'a> {
+    memory_map: MemoryMap<'a>,
+    reserved: [MemoryRegion; 3],
+    cursor: u64,
+}
+
+impl<'a> FrameAllocator<'a> {
+    pub fn new(
+        memory_map: MemoryMap<'a>,
+        kernel: MemoryRegion,
+        boot_info: MemoryRegion,
+        framebuffer: Option<FramebufferInfo>,
+    ) -> Self {
+        let framebuffer_region = framebuffer.map_or(
+            MemoryRegion { base: 0, length: 0, kind: 0 },
+            |info| MemoryRegion {
+                base: info.address,
+                length: info.pitch as u64 * info.height as u64,
+                kind: 0,
+            },
+        );
+
+        Self {
+            memory_map,
+            reserved: [kernel, boot_info, framebuffer_region],
+            cursor: LOW_MEMORY_END,
+        }
+    }
+
+    pub fn allocate_frame(&mut self) -> Option<u64> {
+        for region in self.memory_map.iter() {
+            if region.kind != 1 || region.length == 0 {
+                continue;
+            }
+
+            let region_end = region.base.checked_add(region.length)?.min(IDENTITY_MAP_END);
+            let mut candidate = align_up(region.base.max(self.cursor).max(LOW_MEMORY_END))?;
+
+            loop {
+                let candidate_end = candidate.checked_add(PAGE_SIZE)?;
+                if candidate_end > region_end {
+                    break;
+                }
+
+                let mut skip_to = candidate;
+                for reserved in self.reserved {
+                    if reserved.length == 0 {
+                        continue;
+                    }
+                    let reserved_end = reserved.base.checked_add(reserved.length)?;
+                    if candidate < reserved_end && reserved.base < candidate_end {
+                        skip_to = skip_to.max(reserved_end);
+                    }
+                }
+
+                if skip_to != candidate {
+                    candidate = align_up(skip_to)?;
+                    continue;
+                }
+
+                self.cursor = candidate_end;
+                return Some(candidate);
+            }
+        }
+
+        self.cursor = IDENTITY_MAP_END;
+        None
+    }
+}
+
+fn align_up(value: u64) -> Option<u64> {
+    value.checked_add(PAGE_SIZE - 1).map(|aligned| aligned & !(PAGE_SIZE - 1))
+}

@@ -4,6 +4,13 @@ header_start:
     dd 0
     dd header_end - header_start
     dd -(0xE85250D6 + (header_end - header_start))
+    dw 5
+    dw 0
+    dd 20
+    dd 800
+    dd 600
+    dd 32
+    align 8
     dw 0
     dw 0
     dd 8
@@ -20,8 +27,8 @@ pml4:
     resb 4096
 page_directory_pointer:
     resb 4096
-page_directory:
-    resb 4096
+page_directories:
+    resb 16384
 
 align 4
 boot_magic:
@@ -40,18 +47,24 @@ _start:
     mov [boot_info], ebx
     mov esp, stack_top
 
-    mov eax, page_directory
-    or eax, 0x3
-    mov [page_directory_pointer], eax
-    mov dword [page_directory_pointer + 4], 0
+    mov edi, page_directory_pointer
+    mov eax, page_directories
+    mov ecx, 4
+.map_directory:
+    mov [edi], eax
+    or dword [edi], 0x3
+    mov dword [edi + 4], 0
+    add eax, 4096
+    add edi, 8
+    loop .map_directory
 
     mov eax, page_directory_pointer
     or eax, 0x3
     mov [pml4], eax
     mov dword [pml4 + 4], 0
 
-    mov edi, page_directory
-    mov ecx, 512
+    mov edi, page_directories
+    mov ecx, 2048
     mov eax, 0x83
 .map_page:
     mov [edi], eax

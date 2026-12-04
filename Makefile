@@ -2,19 +2,16 @@ BUILD_DIR := target
 KERNEL := $(BUILD_DIR)/x86_64-unknown-none/release/nebulaos
 ISO_ROOT := $(BUILD_DIR)/iso
 ISO := $(BUILD_DIR)/nebulaos.iso
+KERNEL_SOURCES := $(wildcard src/kernel/*.rs)
 
 .PHONY: all kernel iso check run clean
 
 all: iso
 
-$(BUILD_DIR)/boot.o: src/boot.asm
-	mkdir -p $(BUILD_DIR)
-	nasm -f elf64 $< -o $@
-
 kernel: $(KERNEL)
 
-$(KERNEL): $(BUILD_DIR)/boot.o src/main.rs Cargo.toml linker.ld
-	cargo rustc --release --target x86_64-unknown-none -- -C relocation-model=static -C link-arg=$(BUILD_DIR)/boot.o -C link-arg=-Tlinker.ld
+$(KERNEL): src/kernel/main.rs $(KERNEL_SOURCES) src/boot/boot.asm Cargo.toml build.rs linker.ld
+	cargo rustc --release --target x86_64-unknown-none -- -C relocation-model=static
 
 iso: $(ISO)
 
