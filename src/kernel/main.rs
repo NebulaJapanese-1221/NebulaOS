@@ -6,12 +6,16 @@ use core::panic::PanicInfo;
 
 #[path = "../drivers/mod.rs"]
 mod drivers;
+#[path = "../userspace/mod.rs"]
+mod userspace;
 #[path = "mod.rs"]
 mod kernel;
 
 use kernel::boot_info::MemoryRegion;
 use kernel::frame_allocator::FrameAllocator;
 use kernel::framebuffer::FramebufferWriter;
+use userspace::apps::settings::SettingsApp;
+use userspace::desktop::window_manager::WindowManager;
 use drivers::keyboard::Keyboard;
 use drivers::mouse::Mouse;
 
@@ -64,15 +68,21 @@ pub extern "C" fn kernel_main(boot_magic: u32, boot_info: *const u8) -> ! {
         serial_write(b"Physical frame allocator: no frame available\r\n");
     }
 
-    if let Some(info) = framebuffer {
-        if let Some(mut screen) = unsafe { FramebufferWriter::new(info) } {
-            screen.draw_status_panel();
-            serial_write(b"Framebuffer status panel rendered\r\n");
-        } else {
-            serial_write(b"Framebuffer is outside the identity map\r\n");
-        }
-    } else {
+    let mut display = framebuffer.and_then(|info| unsafe { FramebufferWriter::new(info) });
+    if framebuffer.is_some() && display.is_none() {
+        serial_write(b"Framebuffer is outside the identity map\r\n");
+    } else if display.is_none() {
         serial_write(b"No supported RGB framebuffer\r\n");
+    }
+
+    let screen_width = display.as_ref().map_or(800, FramebufferWriter::width);
+    let screen_height = display.as_ref().map_or(600, FramebufferWriter::height);
+    let mut settings = SettingsApp::new();
+    let mut window_manager = WindowManager::new(screen_width, screen_height);
+    if let Some(screen) = display.as_mut() {
+        userspace::desktop::render(screen, &window_manager, &settings);
+        screen.present();
+        serial_write(b"Desktop rendered\r\n");
     }
 
     let mut keyboard = match Keyboard::initialize() {
@@ -97,9 +107,6 @@ pub extern "C" fn kernel_main(boot_magic: u32, boot_info: *const u8) -> ! {
     };
 
     serial_write(b"Polling input; typed keys are echoed to serial.\r\n");
-    let mut pointer_x = 400i32;
-    let mut pointer_y = 300i32;
-    let mut pointer_buttons = 0u8;
     loop {
         if let Some(keyboard) = keyboard.as_mut() {
             if let Some(event) = keyboard.poll_event() {
@@ -107,19 +114,32 @@ pub extern "C" fn kernel_main(boot_magic: u32, boot_info: *const u8) -> ! {
                     if let Some(byte) = event.ascii {
                         serial_write_byte(byte);
                     } else if event.scancode == 0x01 {
-                        serial_write_byte(0x1B);
+                        if window_manager.handle_escape() {
+                            if let Some(screen) = display.as_mut() {
+                                userspace::desktop::render(screen, &window_manager, &settings);
+                                screen.present();
+                            }
+                        }
                     }
                 }
             }
         }
         if let Some(mouse) = mouse.as_mut() {
             if let Some(event) = mouse.poll_event() {
-                pointer_x = (pointer_x + event.delta_x as i32).clamp(0, 799);
-                pointer_y = (pointer_y + event.delta_y as i32).clamp(0, 599);
-                pointer_buttons = event.buttons;
+                let redraw = window_manager.handle_mouse(
+                    event.delta_x,
+                    event.delta_y,
+                    event.buttons,
+                    &mut settings,
+                );
+                if redraw {
+                    if let Some(screen) = display.as_mut() {
+                        userspace::desktop::render(screen, &window_manager, &settings);
+                        screen.present();
+                    }
+                }
             }
         }
-        let _pointer_state = (pointer_x, pointer_y, pointer_buttons);
         unsafe { asm!("pause", options(nomem, nostack, preserves_flags)); }
     }
 }

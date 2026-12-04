@@ -1,0 +1,149 @@
+use crate::userspace::apps::settings::SettingsApp;
+
+#[derive(Clone, Copy)]
+pub struct WindowRect {
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
+}
+
+pub struct WindowManager {
+    screen_width: u32,
+    screen_height: u32,
+    pointer_x: u32,
+    pointer_y: u32,
+    previous_buttons: u8,
+    launcher_open: bool,
+    settings_window: Option<WindowRect>,
+    dragging: Option<(u32, u32)>,
+}
+
+impl WindowManager {
+    pub fn new(screen_width: u32, screen_height: u32) -> Self {
+        Self {
+            screen_width,
+            screen_height,
+            pointer_x: screen_width / 2,
+            pointer_y: screen_height / 2,
+            previous_buttons: 0,
+            launcher_open: false,
+            settings_window: None,
+            dragging: None,
+        }
+    }
+
+    pub fn pointer(&self) -> (u32, u32) {
+        (self.pointer_x, self.pointer_y)
+    }
+
+    pub fn launcher_open(&self) -> bool {
+        self.launcher_open
+    }
+
+    pub fn settings_window(&self) -> Option<WindowRect> {
+        self.settings_window
+    }
+
+    pub fn handle_escape(&mut self) -> bool {
+        if self.launcher_open {
+            self.launcher_open = false;
+            return true;
+        }
+        if self.settings_window.take().is_some() {
+            self.dragging = None;
+            return true;
+        }
+        false
+    }
+
+    pub fn handle_mouse(
+        &mut self,
+        delta_x: i16,
+        delta_y: i16,
+        buttons: u8,
+        settings: &mut SettingsApp,
+    ) -> bool {
+        let old_x = self.pointer_x;
+        let old_y = self.pointer_y;
+        self.pointer_x = (self.pointer_x as i32 + delta_x as i32)
+            .clamp(0, self.screen_width.saturating_sub(1) as i32) as u32;
+        self.pointer_y = (self.pointer_y as i32 + delta_y as i32)
+            .clamp(0, self.screen_height.saturating_sub(1) as i32) as u32;
+
+        let left_down = buttons & 1 != 0;
+        let left_pressed = left_down && self.previous_buttons & 1 == 0;
+        let mut changed = old_x != self.pointer_x || old_y != self.pointer_y;
+
+        if let (Some((offset_x, offset_y)), true) = (self.dragging, left_down) {
+            if let Some(window) = self.settings_window.as_mut() {
+                let max_x = self.screen_width.saturating_sub(window.width);
+                let max_y = self.screen_height.saturating_sub(window.height);
+                window.x = self.pointer_x.saturating_sub(offset_x).min(max_x);
+                window.y = self.pointer_y.saturating_sub(offset_y).min(max_y);
+                changed = true;
+            }
+        }
+
+        if !left_down {
+            self.dragging = None;
+        }
+
+        if left_pressed {
+            changed |= self.handle_click(settings);
+        }
+        self.previous_buttons = buttons;
+        changed
+    }
+
+    fn handle_click(&mut self, settings: &mut SettingsApp) -> bool {
+        if self.pointer_y < 42 && (12..132).contains(&self.pointer_x) {
+            self.launcher_open = !self.launcher_open;
+            self.dragging = None;
+            return true;
+        }
+
+        if let Some(window) = self.settings_window {
+            if self.pointer_y >= window.y && self.pointer_y < window.y + 42 {
+                if self.pointer_x >= window.x + window.width.saturating_sub(42) {
+                    self.settings_window = None;
+                    self.dragging = None;
+                } else {
+                    self.dragging = Some((self.pointer_x - window.x, self.pointer_y - window.y));
+                }
+                return true;
+            }
+
+            if self.pointer_x >= window.x
+                && self.pointer_x < window.x + window.width
+                && self.pointer_y >= window.y
+                && self.pointer_y < window.y + window.height
+            {
+                return settings.handle_click(window.x, window.y, self.pointer_x, self.pointer_y);
+            }
+        }
+
+        if self.launcher_open {
+            let settings_selected = (24..238).contains(&self.pointer_x)
+                && (124..174).contains(&self.pointer_y);
+            self.launcher_open = false;
+            if settings_selected {
+                self.open_settings();
+            }
+            return true;
+        }
+
+        false
+    }
+
+    fn open_settings(&mut self) {
+        let width = self.screen_width.saturating_sub(48).min(540);
+        let height = self.screen_height.saturating_sub(80).min(360);
+        self.settings_window = Some(WindowRect {
+            x: self.screen_width.saturating_sub(width) / 2,
+            y: 58 + self.screen_height.saturating_sub(58 + height) / 2,
+            width,
+            height,
+        });
+    }
+}
