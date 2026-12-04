@@ -15,6 +15,7 @@ pub fn initialize() {
 }
 
 pub fn write(bytes: &[u8]) {
+    super::log::record(bytes);
     for &byte in bytes {
         write_byte(byte);
     }

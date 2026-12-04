@@ -20,7 +20,8 @@ section .bss align=4096
 align 16
 stack_bottom:
     resb 16384
-stack_top:
+global boot_stack_top
+boot_stack_top:
 
 align 4096
 global boot_pml4
@@ -42,6 +43,7 @@ bits 32
 global _start
 extern kernel_main
 extern kernel_exception_dispatch
+extern kernel_syscall_dispatch
 global exception_stub_table
 global exception_tss_descriptor
 global irq_stub_table
@@ -51,7 +53,7 @@ _start:
     cli
     mov [boot_magic], eax
     mov [boot_info], ebx
-    mov esp, stack_top
+    mov esp, boot_stack_top
 
     mov edi, page_directory_pointer
     mov eax, page_directories
@@ -108,7 +110,7 @@ long_mode_start:
     mov fs, ax
     mov gs, ax
 
-    mov rsp, stack_top
+    mov rsp, boot_stack_top
     and rsp, -16
     mov edi, dword [rel boot_magic]
     mov esi, dword [rel boot_info]
@@ -127,6 +129,8 @@ gdt64:
 exception_tss_descriptor:
     dq 0
     dq 0
+    dq 0x00AFFA000000FFFF
+    dq 0x00AFF2000000FFFF
 gdt64_end:
 gdt64_pointer:
     dw gdt64_end - gdt64 - 1
@@ -207,6 +211,7 @@ exception_common:
     jne exception_no_page_fault
     mov rcx, cr2
 exception_no_page_fault:
+    mov r8, rsp
     and rsp, -16
     call kernel_exception_dispatch
 exception_halt_loop:
@@ -292,3 +297,55 @@ irq_stub_table:
     dq irq_stub_%+irq
 %assign irq irq + 1
 %endrep
+
+global enter_user_mode
+enter_user_mode:
+    mov ax, 0x33
+    mov ds, ax
+    mov es, ax
+    push qword 0x33
+    push rsi
+    push qword 0x202
+    push qword 0x2B
+    push rdi
+    iretq
+
+global syscall_entry
+syscall_entry:
+    cld
+    push rax
+    push rbx
+    push rcx
+    push rdx
+    push rbp
+    push rsi
+    push rdi
+    push r8
+    push r9
+    push r10
+    push r11
+    push r12
+    push r13
+    push r14
+    push r15
+    mov rdi, rsp
+    mov r12, rsp
+    and rsp, -16
+    call kernel_syscall_dispatch
+    mov rsp, r12
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop r11
+    pop r10
+    pop r9
+    pop r8
+    pop rdi
+    pop rsi
+    pop rbp
+    pop rdx
+    pop rcx
+    pop rbx
+    pop rax
+    iretq

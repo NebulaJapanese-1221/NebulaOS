@@ -65,6 +65,9 @@ pub fn render(vector: u64, error: u64, rip: u64, fault_address: u64) {
     }
     fill_rect(front, width, height, pitch, bytes_per_pixel, text_x, card_y + 178, card_width - 60, 1, 0x59666A);
     draw_text(front, width, height, pitch, bytes_per_pixel, text_x, card_y + 195, b"SYSTEM HALTED - SEE SERIAL LOG", 0xE2A642);
+    let mut recent = [0u8; 42];
+    let recent_len = super::log::snapshot(&mut recent);
+    draw_text(front, width, height, pitch, bytes_per_pixel, text_x, card_y + 214, &recent[..recent_len], 0xA9B6B8);
 }
 
 fn draw_hex_row(front: *mut u8, width: u32, height: u32, pitch: usize, bytes_per_pixel: usize, x: u32, y: u32, label: &[u8], value: u64) {
@@ -92,6 +95,9 @@ fn render_vga(vector: u64, error: u64, rip: u64, fault_address: u64) {
             write_vga_hex(screen, 5 * 80 + 2, b"CR2", fault_address);
         }
         write_vga(screen, 7 * 80 + 2, b"SYSTEM HALTED - CHECK SERIAL OUTPUT");
+        let mut recent = [0u8; 64];
+        let recent_len = super::log::snapshot(&mut recent);
+        write_vga(screen, 9 * 80 + 2, &recent[..recent_len]);
     }
 }
 

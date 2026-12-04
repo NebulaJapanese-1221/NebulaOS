@@ -9,6 +9,7 @@ const PAGE_SIZE: u64 = 4096;
 const PAGE_COUNT: usize = KERNEL_HEAP_SIZE / PAGE_SIZE as usize;
 const PAGE_TABLE_ADDRESS_MASK: u64 = 0x000F_FFFF_FFFF_F000;
 const PRESENT_WRITABLE: u64 = 0x003;
+const USER_ACCESSIBLE: u64 = 0x004;
 
 pub struct VirtualMemory {
     pml4: *mut u64,
@@ -29,11 +30,39 @@ impl VirtualMemory {
                 return false;
             };
             let virtual_address = KERNEL_HEAP_START + page_index as u64 * PAGE_SIZE;
-            if unsafe { self.map_page(virtual_address, frame, frames) }.is_none() {
+            if self.map_frame(virtual_address, frame, frames).is_none() {
                 return false;
             }
         }
         true
+    }
+
+    pub fn map_frame(
+        &mut self,
+        virtual_address: u64,
+        physical_address: u64,
+        frames: &mut FrameAllocator<'_>,
+    ) -> Option<()> {
+        if virtual_address % PAGE_SIZE != 0 || physical_address % PAGE_SIZE != 0 {
+            return None;
+        }
+        unsafe { self.map_page(virtual_address, physical_address, frames, PRESENT_WRITABLE) }
+    }
+
+    pub fn map_user_frame(
+        &mut self,
+        virtual_address: u64,
+        physical_address: u64,
+        frames: &mut FrameAllocator<'_>,
+    ) -> Option<()> {
+        if virtual_address % PAGE_SIZE != 0
+            || physical_address % PAGE_SIZE != 0
+            || virtual_address < 0x0000_4000_0000_0000
+            || virtual_address >= 0x0000_8000_0000_0000
+        {
+            return None;
+        }
+        unsafe { self.map_page(virtual_address, physical_address, frames, PRESENT_WRITABLE | USER_ACCESSIBLE) }
     }
 
     pub fn unmap_page(&mut self, virtual_address: u64, frames: &mut FrameAllocator<'_>) -> Result<u64, ()> {
@@ -68,33 +97,38 @@ impl VirtualMemory {
         virtual_address: u64,
         physical_address: u64,
         frames: &mut FrameAllocator<'_>,
+        leaf_flags: u64,
     ) -> Option<()> {
         let pml4_index = ((virtual_address >> 39) & 0x1FF) as usize;
         let pdpt_index = ((virtual_address >> 30) & 0x1FF) as usize;
         let pd_index = ((virtual_address >> 21) & 0x1FF) as usize;
         let pt_index = ((virtual_address >> 12) & 0x1FF) as usize;
 
-        let pdpt = child_table(self.pml4.add(pml4_index), frames)?;
-        let page_directory = child_table(pdpt.add(pdpt_index), frames)?;
-        let page_table = child_table(page_directory.add(pd_index), frames)?;
+        let user = leaf_flags & USER_ACCESSIBLE != 0;
+        let pdpt = child_table(self.pml4.add(pml4_index), frames, user)?;
+        let page_directory = child_table(pdpt.add(pdpt_index), frames, user)?;
+        let page_table = child_table(page_directory.add(pd_index), frames, user)?;
         ptr::write_volatile(
             page_table.add(pt_index),
-            (physical_address & PAGE_TABLE_ADDRESS_MASK) | PRESENT_WRITABLE,
+            (physical_address & PAGE_TABLE_ADDRESS_MASK) | leaf_flags,
         );
         asm!("invlpg [{}]", in(reg) virtual_address, options(nostack, preserves_flags));
         Some(())
     }
 }
 
-unsafe fn child_table(entry: *mut u64, frames: &mut FrameAllocator<'_>) -> Option<*mut u64> {
+unsafe fn child_table(entry: *mut u64, frames: &mut FrameAllocator<'_>, user: bool) -> Option<*mut u64> {
     let value = ptr::read_volatile(entry);
     if value & 1 != 0 {
+        if user && value & USER_ACCESSIBLE == 0 {
+            ptr::write_volatile(entry, value | USER_ACCESSIBLE);
+        }
         return Some((value & PAGE_TABLE_ADDRESS_MASK) as *mut u64);
     }
 
     let frame = frames.allocate_frame()?;
     ptr::write_bytes(frame as *mut u8, 0, PAGE_SIZE as usize);
-    ptr::write_volatile(entry, frame | PRESENT_WRITABLE);
+    ptr::write_volatile(entry, frame | PRESENT_WRITABLE | if user { USER_ACCESSIBLE } else { 0 });
     Some(frame as *mut u64)
 }
 

@@ -2,12 +2,14 @@ pub mod window_manager;
 
 use crate::kernel::framebuffer::{Color, FramebufferWriter};
 use crate::userspace::apps::settings::SettingsApp;
+use crate::userspace::apps::terminal::TerminalApp;
 use self::window_manager::{WindowManager, WindowRect};
 
 pub fn render(
     surface: &mut FramebufferWriter,
     manager: &WindowManager,
     settings: &SettingsApp,
+    terminal: &TerminalApp,
 ) {
     let high_contrast = settings.high_contrast();
     draw_background(surface, high_contrast);
@@ -18,8 +20,12 @@ pub fn render(
         draw_launcher(surface, settings.accent(), high_contrast);
     }
     if let Some(window) = manager.settings_window() {
-        draw_window_frame(surface, window, settings.accent());
+        draw_window_frame(surface, window, settings.accent(), b"SETTINGS");
         settings.render(surface, window);
+    }
+    if let Some(window) = manager.terminal_window() {
+        draw_window_frame(surface, window, settings.accent(), b"TERMINAL");
+        terminal.render(surface, window);
     }
 
     let (pointer_x, pointer_y) = manager.pointer();
@@ -92,11 +98,11 @@ fn draw_percentage(surface: &mut FramebufferWriter, mut x: u32, y: u32, value: u
     text(surface, x + 7, y, 1, b"%", Color::rgb(247, 245, 232));
 }
 
-fn draw_window_frame(surface: &mut FramebufferWriter, window: WindowRect, accent: Color) {
+fn draw_window_frame(surface: &mut FramebufferWriter, window: WindowRect, accent: Color, title: &[u8]) {
     surface.fill_rect(window.x + 7, window.y + 8, window.width, window.height, Color::rgb(20, 23, 22));
     surface.fill_rect(window.x, window.y, window.width, 42, Color::rgb(32, 39, 39));
     surface.fill_rect(window.x, window.y, 4, 42, accent);
-    text(surface, window.x + 20, window.y + 18, 1, b"SETTINGS", Color::rgb(249, 246, 232));
+    text(surface, window.x + 20, window.y + 18, 1, title, Color::rgb(249, 246, 232));
 
     let close_x = window.x + window.width.saturating_sub(34);
     surface.fill_rect(close_x, window.y + 8, 24, 24, Color::rgb(58, 65, 63));
@@ -192,7 +198,7 @@ fn draw_identity(surface: &mut FramebufferWriter, accent: Color, high_contrast: 
 
 fn draw_launcher(surface: &mut FramebufferWriter, accent: Color, high_contrast: bool) {
     let width = 270;
-    let height = 218;
+    let height = 260;
     surface.fill_rect(13, 57, width + 2, height + 2, Color::rgb(7, 16, 20));
     let panel = if high_contrast { Color::rgb(0, 0, 0) } else { Color::rgb(24, 39, 45) };
     surface.fill_rect(12, 55, width, height, panel);
@@ -201,15 +207,22 @@ fn draw_launcher(surface: &mut FramebufferWriter, accent: Color, high_contrast: 
     text(surface, 30, 99, 1, b"YOUR WORKSPACE", Color::rgb(145, 171, 166));
     surface.fill_rect(28, 120, width - 32, 1, Color::rgb(54, 75, 77));
 
-    surface.fill_rect(24, 130, 244, 42, Color::rgb(38, 58, 61));
+    surface.fill_rect(24, 128, 244, 42, Color::rgb(38, 58, 61));
     surface.fill_rect(24, 130, 3, 42, accent);
     surface.fill_rect(39, 141, 18, 18, accent);
     surface.fill_rect(43, 145, 10, 10, Color::rgb(24, 39, 45));
-    text(surface, 70, 146, 1, b"SETTINGS", Color::rgb(240, 244, 233));
-    text(surface, 70, 159, 1, b"PERSONALIZE NEBULAOS", Color::rgb(147, 174, 169));
+    text(surface, 70, 141, 1, b"SETTINGS", Color::rgb(240, 244, 233));
+    text(surface, 70, 155, 1, b"PERSONALIZE NEBULAOS", Color::rgb(147, 174, 169));
 
-    surface.fill_rect(28, 184, width - 32, 1, Color::rgb(54, 75, 77));
-    text(surface, 30, 204, 1, b"ESC  CLOSE MENU", Color::rgb(147, 174, 169));
+    surface.fill_rect(24, 176, 244, 42, Color::rgb(38, 58, 61));
+    surface.fill_rect(24, 176, 3, 42, Color::rgb(105, 218, 185));
+    surface.fill_rect(39, 188, 18, 18, Color::rgb(105, 218, 185));
+    surface.fill_rect(43, 192, 10, 10, Color::rgb(24, 39, 45));
+    text(surface, 70, 189, 1, b"TERMINAL", Color::rgb(240, 244, 233));
+    text(surface, 70, 203, 1, b"RUN BUILT-IN COMMANDS", Color::rgb(147, 174, 169));
+
+    surface.fill_rect(28, 229, width - 32, 1, Color::rgb(54, 75, 77));
+    text(surface, 30, 240, 1, b"ESC  CLOSE MENU", Color::rgb(147, 174, 169));
 }
 
 fn draw_pointer(surface: &mut FramebufferWriter, x: u32, y: u32) {
@@ -231,7 +244,7 @@ fn draw_pointer(surface: &mut FramebufferWriter, x: u32, y: u32) {
     surface.line((x + 2) as i32, (y + 3) as i32, (x + 5) as i32, (y + 7) as i32, Color::rgb(105, 218, 185));
 }
 
-fn text(surface: &mut FramebufferWriter, mut x: u32, y: u32, scale: u32, bytes: &[u8], color: Color) {
+pub fn draw_text(surface: &mut FramebufferWriter, mut x: u32, y: u32, scale: u32, bytes: &[u8], color: Color) {
     for byte in bytes {
         let rows = glyph(*byte);
         for (row_index, bits) in rows.iter().enumerate() {
@@ -249,6 +262,10 @@ fn text(surface: &mut FramebufferWriter, mut x: u32, y: u32, scale: u32, bytes: 
         }
         x += 6 * scale;
     }
+}
+
+fn text(surface: &mut FramebufferWriter, x: u32, y: u32, scale: u32, bytes: &[u8], color: Color) {
+    draw_text(surface, x, y, scale, bytes, color);
 }
 
 fn glyph(byte: u8) -> [u8; 7] {

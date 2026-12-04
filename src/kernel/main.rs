@@ -20,6 +20,7 @@ use kernel::memory::frame_allocator::FrameAllocator;
 use kernel::memory::heap::KernelHeapAllocator;
 use kernel::memory::virtual_memory::{VirtualMemory, KERNEL_HEAP_SIZE, KERNEL_HEAP_START};
 use userspace::apps::settings::SettingsApp;
+use userspace::apps::terminal::TerminalApp;
 use userspace::desktop::window_manager::WindowManager;
 use drivers::keyboard::Keyboard;
 use drivers::mouse::Mouse;
@@ -84,12 +85,41 @@ pub extern "C" fn kernel_main(boot_magic: u32, boot_info: *const u8) -> ! {
         unsafe {
             KERNEL_ALLOCATOR.initialize(KERNEL_HEAP_START as usize, KERNEL_HEAP_SIZE);
         }
-        let heap_probe = Box::into_raw(Box::new(0x4E45_4255u64));
-        let heap_value = unsafe { core::ptr::read_volatile(heap_probe) };
+        let heap_probe = Box::new(0x4E45_4255u64);
+        let heap_value = *heap_probe;
         if heap_value == 0x4E45_4255 {
             serial_write(b"Higher-half virtual memory and kernel heap: ready\r\n");
         } else {
             serial_write(b"Kernel heap allocation check failed\r\n");
+            halt();
+        }
+        drop(heap_probe);
+        let reclaimed_probe = Box::new(0x5245_5553u64);
+        if *reclaimed_probe != 0x5245_5553 {
+            serial_write(b"Kernel heap reclamation check failed\r\n");
+            halt();
+        }
+        drop(reclaimed_probe);
+
+        const RECLAIM_TEST_VIRTUAL: u64 = KERNEL_HEAP_START + KERNEL_HEAP_SIZE as u64;
+        if let Some(frame) = frames.allocate_frame() {
+            if virtual_memory.map_frame(RECLAIM_TEST_VIRTUAL, frame, &mut frames).is_some() {
+                unsafe { (RECLAIM_TEST_VIRTUAL as *mut u64).write_volatile(0x4D41_5050); }
+                let unmapped = virtual_memory.unmap_page(RECLAIM_TEST_VIRTUAL, &mut frames).ok();
+                let reused = frames.allocate_frame();
+                if unmapped == Some(frame) && reused == Some(frame) {
+                    let _ = frames.deallocate_frame(frame);
+                    serial_write(b"Page unmap and frame reclamation: ready\r\n");
+                } else {
+                    serial_write(b"Page unmap reclamation check failed\r\n");
+                    halt();
+                }
+            } else {
+                serial_write(b"Temporary page map failed\r\n");
+                halt();
+            }
+        } else {
+            serial_write(b"No frame for reclamation check\r\n");
             halt();
         }
     } else {
@@ -111,6 +141,7 @@ pub extern "C" fn kernel_main(boot_magic: u32, boot_info: *const u8) -> ! {
     let screen_width = display.as_ref().map_or(800, FramebufferWriter::width);
     let screen_height = display.as_ref().map_or(600, FramebufferWriter::height);
     let mut settings = SettingsApp::new();
+    let mut terminal = TerminalApp::new();
     let mut window_manager = WindowManager::new(screen_width, screen_height);
     if let Some(screen) = display.as_mut() {
         userspace::desktop::render_boot_screen(screen, 0);
@@ -155,7 +186,7 @@ pub extern "C" fn kernel_main(boot_magic: u32, boot_info: *const u8) -> ! {
     kernel::interrupts::wait_ticks(15);
 
     if let Some(screen) = display.as_mut() {
-        userspace::desktop::render(screen, &window_manager, &settings);
+        userspace::desktop::render(screen, &window_manager, &settings, &terminal);
         screen.present();
         serial_write(b"Desktop loaded\r\n");
     }
@@ -166,11 +197,13 @@ pub extern "C" fn kernel_main(boot_magic: u32, boot_info: *const u8) -> ! {
             if let Some(event) = keyboard.poll_event() {
                 if event.pressed && !event.extended {
                     if let Some(byte) = event.ascii {
-                        serial_write_byte(byte);
+                        if !window_manager.handle_key(byte, &mut terminal) {
+                            serial_write_byte(byte);
+                        }
                     } else if event.scancode == 0x01 {
                         if window_manager.handle_escape() {
                             if let Some(screen) = display.as_mut() {
-                                userspace::desktop::render(screen, &window_manager, &settings);
+                                userspace::desktop::render(screen, &window_manager, &settings, &terminal);
                                 screen.present();
                             }
                         }
@@ -189,7 +222,7 @@ pub extern "C" fn kernel_main(boot_magic: u32, boot_info: *const u8) -> ! {
                 );
                 if redraw {
                     if let Some(screen) = display.as_mut() {
-                        userspace::desktop::render(screen, &window_manager, &settings);
+                        userspace::desktop::render(screen, &window_manager, &settings, &terminal);
                         screen.present();
                     }
                 }
@@ -200,6 +233,7 @@ pub extern "C" fn kernel_main(boot_magic: u32, boot_info: *const u8) -> ! {
 }
 
 fn serial_write(bytes: &[u8]) {
+    kernel::log::record(bytes);
     for &byte in bytes {
         unsafe {
             while read_port(COM1 + 5) & 0x20 == 0 {
@@ -211,6 +245,7 @@ fn serial_write(bytes: &[u8]) {
 }
 
 fn serial_write_byte(byte: u8) {
+    kernel::log::record(&[byte]);
     unsafe {
         while read_port(COM1 + 5) & 0x20 == 0 {
             asm!("pause", options(nomem, nostack, preserves_flags));
@@ -237,6 +272,8 @@ fn halt() -> ! {
 
 #[panic_handler]
 fn panic(_info: &PanicInfo) -> ! {
-    serial_write(b"Kernel panic\r\n");
+    kernel::log::record_panic(_info);
+    kernel::serial::write(b"\r\nKernel panic; see emergency screen and log buffer\r\n");
+    kernel::fault_screen::render(u64::MAX, 0, 0, 0);
     halt()
 }

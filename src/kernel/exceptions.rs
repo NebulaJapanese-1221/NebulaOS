@@ -43,6 +43,12 @@ impl IdtEntry {
             reserved: 0,
         }
     }
+
+    fn user_interrupt(handler: u64) -> Self {
+        let mut entry = Self::interrupt(handler, 0);
+        entry.attributes = 0xEE;
+        entry
+    }
 }
 
 pub(crate) fn make_interrupt_gate(handler: u64) -> IdtEntry {
@@ -100,6 +106,8 @@ static mut DOUBLE_FAULT_STACK: ExceptionStack = ExceptionStack([0; DOUBLE_FAULT_
 extern "C" {
     static exception_stub_table: [u64; EXCEPTION_COUNT];
     static mut exception_tss_descriptor: [u64; 2];
+    static syscall_entry: u8;
+    static boot_stack_top: u8;
 }
 
 pub unsafe fn initialize() {
@@ -111,6 +119,7 @@ pub unsafe fn initialize() {
         let handler = ptr::read_unaligned(stubs.add(vector));
         ptr::write(idt.add(vector), IdtEntry::interrupt(handler, if vector == 8 { 1 } else { 0 }));
     }
+    ptr::write(idt.add(0x80), IdtEntry::user_interrupt(ptr::addr_of!(syscall_entry) as u64));
 
     let pointer = IdtPointer {
         limit: (size_of::<IdtEntry>() * IDT_ENTRIES - 1) as u16,
@@ -123,6 +132,8 @@ unsafe fn initialize_tss() {
     let tss = ptr::addr_of_mut!(TSS).cast::<u8>();
     let stack = ptr::addr_of_mut!(DOUBLE_FAULT_STACK.0).cast::<u8>();
     let stack_top = stack.add(DOUBLE_FAULT_STACK_SIZE) as u64;
+    let kernel_stack_top = ptr::addr_of!(boot_stack_top) as u64;
+    ptr::write_unaligned(tss.add(4).cast::<u64>(), kernel_stack_top);
     ptr::write_unaligned(tss.add(36).cast::<u64>(), stack_top);
 
     let tss_base = tss as u64;
@@ -140,7 +151,13 @@ unsafe fn initialize_tss() {
 }
 
 #[no_mangle]
-pub extern "C" fn kernel_exception_dispatch(vector: u64, error: u64, rip: u64, fault_address: u64) -> ! {
+pub extern "C" fn kernel_exception_dispatch(
+    vector: u64,
+    error: u64,
+    rip: u64,
+    fault_address: u64,
+    registers: *const u64,
+) -> ! {
     serial::write(b"\r\nCPU EXCEPTION vector=");
     serial::write_hex(vector);
     serial::write(b" error=");
@@ -150,6 +167,15 @@ pub extern "C" fn kernel_exception_dispatch(vector: u64, error: u64, rip: u64, f
     if vector == 14 {
         serial::write(b" cr2=");
         serial::write_hex(fault_address);
+    }
+    const REGISTER_NAMES: [&[u8]; 15] = [
+        b"rax=", b"rbx=", b"rcx=", b"rdx=", b"rsi=", b"rdi=", b"rbp=", b"r8=", b"r9=", b"r10=", b"r11=", b"r12=", b"r13=", b"r14=", b"r15=",
+    ];
+    const REGISTER_OFFSETS: [usize; 15] = [14, 13, 12, 11, 9, 8, 10, 7, 6, 5, 4, 3, 2, 1, 0];
+    for (name, offset) in REGISTER_NAMES.iter().zip(REGISTER_OFFSETS) {
+        serial::write(b" ");
+        serial::write(name);
+        serial::write_hex(unsafe { registers.add(offset).read() });
     }
     serial::write(b"\r\nSystem halted\r\n");
     super::fault_screen::render(vector, error, rip, fault_address);

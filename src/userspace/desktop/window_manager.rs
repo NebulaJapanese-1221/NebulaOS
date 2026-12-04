@@ -1,4 +1,5 @@
 use crate::userspace::apps::settings::SettingsApp;
+use crate::userspace::apps::terminal::TerminalApp;
 
 #[derive(Clone, Copy)]
 pub struct WindowRect {
@@ -16,7 +17,15 @@ pub struct WindowManager {
     previous_buttons: u8,
     launcher_open: bool,
     settings_window: Option<WindowRect>,
-    dragging: Option<(u32, u32)>,
+    terminal_window: Option<WindowRect>,
+    terminal_focused: bool,
+    dragging: Option<(WindowKind, u32, u32)>,
+}
+
+#[derive(Clone, Copy)]
+enum WindowKind {
+    Settings,
+    Terminal,
 }
 
 impl WindowManager {
@@ -29,6 +38,8 @@ impl WindowManager {
             previous_buttons: 0,
             launcher_open: false,
             settings_window: None,
+            terminal_window: None,
+            terminal_focused: false,
             dragging: None,
         }
     }
@@ -45,9 +56,22 @@ impl WindowManager {
         self.settings_window
     }
 
+    pub fn terminal_window(&self) -> Option<WindowRect> {
+        self.terminal_window
+    }
+
+    pub fn terminal_focused(&self) -> bool {
+        self.terminal_focused && self.terminal_window.is_some()
+    }
+
     pub fn handle_escape(&mut self) -> bool {
         if self.launcher_open {
             self.launcher_open = false;
+            return true;
+        }
+        if self.terminal_focused && self.terminal_window.take().is_some() {
+            self.terminal_focused = false;
+            self.dragging = None;
             return true;
         }
         if self.settings_window.take().is_some() {
@@ -94,8 +118,12 @@ impl WindowManager {
             }
         }
 
-        if let (Some((offset_x, offset_y)), true) = (self.dragging, left_down) {
-            if let Some(window) = self.settings_window.as_mut() {
+        if let (Some((kind, offset_x, offset_y)), true) = (self.dragging, left_down) {
+            let window = match kind {
+                WindowKind::Settings => self.settings_window.as_mut(),
+                WindowKind::Terminal => self.terminal_window.as_mut(),
+            };
+            if let Some(window) = window {
                 let max_x = self.screen_width.saturating_sub(window.width);
                 let max_y = self.screen_height.saturating_sub(window.height);
                 window.x = self.pointer_x.saturating_sub(offset_x).min(max_x);
@@ -115,6 +143,14 @@ impl WindowManager {
         changed
     }
 
+    pub fn handle_key(&self, byte: u8, terminal: &mut TerminalApp) -> bool {
+        if self.terminal_focused() {
+            terminal.handle_key(byte);
+            return true;
+        }
+        false
+    }
+
     fn handle_click(&mut self, settings: &mut SettingsApp) -> bool {
         if self.pointer_y < 42 && (12..132).contains(&self.pointer_x) {
             self.launcher_open = !self.launcher_open;
@@ -122,13 +158,38 @@ impl WindowManager {
             return true;
         }
 
-        if let Some(window) = self.settings_window {
+        if let Some(window) = self.terminal_window {
             if self.pointer_y >= window.y && self.pointer_y < window.y + 42 {
+                self.terminal_focused = true;
                 if self.pointer_x >= window.x + window.width.saturating_sub(42) {
-                    self.settings_window = None;
+                    self.terminal_window = None;
+                    self.terminal_focused = false;
                     self.dragging = None;
                 } else {
-                    self.dragging = Some((self.pointer_x - window.x, self.pointer_y - window.y));
+                    self.dragging = Some((WindowKind::Terminal, self.pointer_x - window.x, self.pointer_y - window.y));
+                }
+                return true;
+            }
+            if self.pointer_x >= window.x
+                && self.pointer_x < window.x + window.width
+                && self.pointer_y >= window.y
+                && self.pointer_y < window.y + window.height
+            {
+                self.terminal_focused = true;
+                self.launcher_open = false;
+                return true;
+            }
+        }
+
+        if let Some(window) = self.settings_window {
+            if self.pointer_y >= window.y && self.pointer_y < window.y + 42 {
+                self.terminal_focused = false;
+                if self.pointer_x >= window.x + window.width.saturating_sub(42) {
+                    self.settings_window = None;
+                    self.terminal_focused = false;
+                    self.dragging = None;
+                } else {
+                    self.dragging = Some((WindowKind::Settings, self.pointer_x - window.x, self.pointer_y - window.y));
                 }
                 return true;
             }
@@ -138,6 +199,7 @@ impl WindowManager {
                 && self.pointer_y >= window.y
                 && self.pointer_y < window.y + window.height
             {
+                self.terminal_focused = false;
                 return settings.handle_click(window.x, window.y, self.pointer_x, self.pointer_y);
             }
         }
@@ -145,9 +207,13 @@ impl WindowManager {
         if self.launcher_open {
             let settings_selected = (24..238).contains(&self.pointer_x)
                 && (124..174).contains(&self.pointer_y);
+            let terminal_selected = (24..238).contains(&self.pointer_x)
+                && (174..220).contains(&self.pointer_y);
             self.launcher_open = false;
             if settings_selected {
                 self.open_settings();
+            } else if terminal_selected {
+                self.open_terminal();
             }
             return true;
         }
@@ -164,5 +230,18 @@ impl WindowManager {
             width,
             height,
         });
+        self.terminal_focused = false;
+    }
+
+    fn open_terminal(&mut self) {
+        let width = self.screen_width.saturating_sub(48).min(560);
+        let height = self.screen_height.saturating_sub(80).min(380);
+        self.terminal_window = Some(WindowRect {
+            x: self.screen_width.saturating_sub(width) / 2,
+            y: 58 + self.screen_height.saturating_sub(58 + height) / 2,
+            width,
+            height,
+        });
+        self.terminal_focused = true;
     }
 }

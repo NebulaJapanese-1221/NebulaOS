@@ -93,6 +93,13 @@ impl<'a> FrameAllocator<'a> {
         if !is_usable_ram {
             return Err(());
         }
+        if self.reserved.iter().any(|region| {
+            region.length != 0
+                && frame < region.base.saturating_add(region.length)
+                && region.base < frame.saturating_add(PAGE_SIZE)
+        }) {
+            return Err(());
+        }
 
         let mut current = self.free_head;
         while current != 0 {
