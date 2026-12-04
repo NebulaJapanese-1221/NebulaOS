@@ -2,7 +2,7 @@ BUILD_DIR := target
 KERNEL := $(BUILD_DIR)/x86_64-unknown-none/release/nebulaos
 ISO_ROOT := $(BUILD_DIR)/iso
 ISO := $(BUILD_DIR)/nebulaos.iso
-KERNEL_SOURCES := $(wildcard src/kernel/*.rs)
+KERNEL_SOURCES := $(wildcard src/kernel/*.rs src/kernel/memory/*.rs)
 DRIVER_SOURCES := $(wildcard src/drivers/*.rs)
 USERSPACE_SOURCES := $(wildcard src/userspace/*.rs src/userspace/apps/*.rs src/userspace/desktop/*.rs)
 

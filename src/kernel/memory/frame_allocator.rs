@@ -1,4 +1,4 @@
-use super::boot_info::{FramebufferInfo, MemoryMap, MemoryRegion};
+use super::super::boot_info::{FramebufferInfo, MemoryMap, MemoryRegion};
 
 const PAGE_SIZE: u64 = 4096;
 const LOW_MEMORY_END: u64 = 0x10_0000;

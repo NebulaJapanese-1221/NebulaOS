@@ -48,6 +48,21 @@ pub fn render_boot_screen(surface: &mut FramebufferWriter, progress: u8) {
     text(surface, card_x + 110, card_y + 127, 1, b"PREPARING YOUR WORKSPACE", Color::rgb(193, 204, 194));
     text(surface, card_x + card_width.saturating_sub(96), card_y + 219, 1, b"v0.0.1-Dev1", Color::rgb(193, 204, 194));
 
+    draw_boot_progress(surface, card_x, card_y, card_width, progress);
+    surface.present();
+}
+
+pub fn render_boot_progress(surface: &mut FramebufferWriter, progress: u8) {
+    let width = surface.width();
+    let height = surface.height();
+    let card_width = width.saturating_sub(180).min(520);
+    let card_x = width.saturating_sub(card_width) / 2;
+    let card_y = height.saturating_sub(250) / 2;
+    draw_boot_progress(surface, card_x, card_y, card_width, progress);
+    surface.present_rect(card_x + 48, card_y + 177, card_width.saturating_sub(96), 43);
+}
+
+fn draw_boot_progress(surface: &mut FramebufferWriter, card_x: u32, card_y: u32, card_width: u32, progress: u8) {
     let bar_x = card_x + 48;
     let bar_y = card_y + 177;
     let bar_width = card_width.saturating_sub(96);
@@ -56,8 +71,9 @@ pub fn render_boot_screen(surface: &mut FramebufferWriter, progress: u8) {
     let filled = bar_width.saturating_sub(4) * progress.min(100) as u32 / 100;
     surface.fill_rect(bar_x + 2, bar_y + 2, filled, 14, Color::rgb(246, 184, 45));
     text(surface, bar_x, bar_y + 29, 1, b"INITIALIZING DEVICES", Color::rgb(193, 204, 194));
-    draw_percentage(surface, bar_x + bar_width.saturating_sub(42), bar_y + 29, progress);
-    surface.present();
+    let percentage_x = bar_x + bar_width.saturating_sub(42);
+    surface.fill_rect(percentage_x, bar_y + 28, 42, 10, Color::rgb(42, 49, 48));
+    draw_percentage(surface, percentage_x, bar_y + 29, progress);
 }
 
 fn draw_percentage(surface: &mut FramebufferWriter, mut x: u32, y: u32, value: u8) {

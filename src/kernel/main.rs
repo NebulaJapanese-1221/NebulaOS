@@ -1,8 +1,11 @@
 #![no_std]
 #![no_main]
 
+extern crate alloc;
+
 use core::arch::asm;
 use core::panic::PanicInfo;
+use alloc::boxed::Box;
 
 #[path = "../drivers/mod.rs"]
 mod drivers;
@@ -12,8 +15,10 @@ mod userspace;
 mod kernel;
 
 use kernel::boot_info::MemoryRegion;
-use kernel::frame_allocator::FrameAllocator;
 use kernel::framebuffer::FramebufferWriter;
+use kernel::memory::frame_allocator::FrameAllocator;
+use kernel::memory::heap::KernelHeapAllocator;
+use kernel::memory::virtual_memory::{VirtualMemory, KERNEL_HEAP_SIZE, KERNEL_HEAP_START};
 use userspace::apps::settings::SettingsApp;
 use userspace::desktop::window_manager::WindowManager;
 use drivers::keyboard::Keyboard;
@@ -22,6 +27,9 @@ use drivers::mouse::Mouse;
 const MULTIBOOT2_BOOTLOADER_MAGIC: u32 = 0x36D76289;
 const COM1: u16 = 0x3F8;
 
+#[global_allocator]
+static KERNEL_ALLOCATOR: KernelHeapAllocator = KernelHeapAllocator::new();
+
 extern "C" {
     static __kernel_start: u8;
     static __kernel_end: u8;
@@ -29,8 +37,10 @@ extern "C" {
 
 #[no_mangle]
 pub extern "C" fn kernel_main(boot_magic: u32, boot_info: *const u8) -> ! {
-    serial_initialize();
+    kernel::serial::initialize();
+    unsafe { kernel::exceptions::initialize(); }
     serial_write(b"NebulaOS kernel online\r\n");
+    serial_write(b"IDT exception handlers installed\r\n");
 
     if boot_magic != MULTIBOOT2_BOOTLOADER_MAGIC {
         serial_write(b"Boot protocol error: unexpected loader signature\r\n");
@@ -68,7 +78,29 @@ pub extern "C" fn kernel_main(boot_magic: u32, boot_info: *const u8) -> ! {
         serial_write(b"Physical frame allocator: no frame available\r\n");
     }
 
+    let mut virtual_memory = unsafe { VirtualMemory::from_boot_tables() };
+    if virtual_memory.map_kernel_heap(&mut frames) {
+        unsafe {
+            KERNEL_ALLOCATOR.initialize(KERNEL_HEAP_START as usize, KERNEL_HEAP_SIZE);
+        }
+        let heap_probe = Box::into_raw(Box::new(0x4E45_4255u64));
+        let heap_value = unsafe { core::ptr::read_volatile(heap_probe) };
+        if heap_value == 0x4E45_4255 {
+            serial_write(b"Higher-half virtual memory and kernel heap: ready\r\n");
+        } else {
+            serial_write(b"Kernel heap allocation check failed\r\n");
+            halt();
+        }
+    } else {
+        serial_write(b"Kernel heap mapping failed\r\n");
+        halt();
+    }
+
     let mut display = framebuffer.and_then(|info| unsafe { FramebufferWriter::new(info) });
+    if let Some(info) = framebuffer.filter(|_| display.is_some()) {
+        kernel::fault_screen::register(info);
+    }
+
     if framebuffer.is_some() && display.is_none() {
         serial_write(b"Framebuffer is outside the identity map\r\n");
     } else if display.is_none() {
@@ -109,7 +141,7 @@ pub extern "C" fn kernel_main(boot_magic: u32, boot_info: *const u8) -> ! {
     for step in 1..=10u8 {
         pit_wait_one_second();
         if let Some(screen) = display.as_mut() {
-            userspace::desktop::render_boot_screen(screen, step * 10);
+            userspace::desktop::render_boot_progress(screen, step * 10);
         }
     }
     pit_wait_50ms();
@@ -158,18 +190,6 @@ pub extern "C" fn kernel_main(boot_magic: u32, boot_info: *const u8) -> ! {
             }
         }
         unsafe { asm!("pause", options(nomem, nostack, preserves_flags)); }
-    }
-}
-
-fn serial_initialize() {
-    unsafe {
-        write_port(COM1 + 1, 0x00);
-        write_port(COM1 + 3, 0x80);
-        write_port(COM1, 0x03);
-        write_port(COM1 + 1, 0x00);
-        write_port(COM1 + 3, 0x03);
-        write_port(COM1 + 2, 0xC7);
-        write_port(COM1 + 4, 0x0B);
     }
 }
 

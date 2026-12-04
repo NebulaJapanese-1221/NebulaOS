@@ -107,11 +107,17 @@ impl FramebufferWriter {
     }
 
     pub fn present(&mut self) {
+        self.present_rect(0, 0, self.info.width, self.info.height);
+    }
+
+    pub fn present_rect(&mut self, x: u32, y: u32, width: u32, height: u32) {
         let bytes_per_pixel = (self.info.bits_per_pixel / 8) as usize;
-        for y in 0..self.info.height as usize {
-            for x in 0..self.info.width as usize {
-                let source = y * BACKBUFFER_WIDTH + x;
-                let target = y * self.info.pitch as usize + x * bytes_per_pixel;
+        let right = x.saturating_add(width).min(self.info.width);
+        let bottom = y.saturating_add(height).min(self.info.height);
+        for pixel_y in y.min(bottom)..bottom {
+            for pixel_x in x.min(right)..right {
+                let source = pixel_y as usize * BACKBUFFER_WIDTH + pixel_x as usize;
+                let target = pixel_y as usize * self.info.pitch as usize + pixel_x as usize * bytes_per_pixel;
                 let pixel = unsafe { self.back.add(source).read() };
                 for byte_index in 0..bytes_per_pixel {
                     unsafe {
