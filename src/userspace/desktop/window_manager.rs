@@ -62,6 +62,7 @@ impl WindowManager {
         delta_x: i16,
         delta_y: i16,
         buttons: u8,
+        scroll_delta: i8,
         settings: &mut SettingsApp,
     ) -> bool {
         let old_x = self.pointer_x;
@@ -74,6 +75,24 @@ impl WindowManager {
         let left_down = buttons & 1 != 0;
         let left_pressed = left_down && self.previous_buttons & 1 == 0;
         let mut changed = old_x != self.pointer_x || old_y != self.pointer_y;
+
+        if scroll_delta != 0 {
+            if let Some(window) = self.settings_window {
+                if self.pointer_x >= window.x
+                    && self.pointer_x < window.x + window.width
+                    && self.pointer_y >= window.y
+                    && self.pointer_y < window.y + window.height
+                {
+                    changed |= settings.handle_scroll(
+                        window.x,
+                        window.y,
+                        self.pointer_x,
+                        self.pointer_y,
+                        scroll_delta,
+                    );
+                }
+            }
+        }
 
         if let (Some((offset_x, offset_y)), true) = (self.dragging, left_down) {
             if let Some(window) = self.settings_window.as_mut() {

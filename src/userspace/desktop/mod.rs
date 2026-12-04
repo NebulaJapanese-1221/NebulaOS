@@ -18,49 +18,128 @@ pub fn render(
         draw_launcher(surface, settings.accent(), high_contrast);
     }
     if let Some(window) = manager.settings_window() {
-        draw_settings_window(surface, window, settings);
+        draw_window_frame(surface, window, settings.accent());
+        settings.render(surface, window);
     }
 
     let (pointer_x, pointer_y) = manager.pointer();
     draw_pointer(surface, pointer_x, pointer_y);
 }
 
+pub fn render_boot_screen(surface: &mut FramebufferWriter, progress: u8) {
+    let width = surface.width();
+    let height = surface.height();
+    surface.fill_rect(0, 0, width, height, Color::rgb(25, 30, 30));
+    surface.fill_rect(0, 0, width, 8, Color::rgb(12, 15, 15));
+    hazard_stripes(surface, 0, 8, width, 12);
+    hazard_stripes(surface, 0, height.saturating_sub(20), width, 12);
+
+    let card_width = width.saturating_sub(180).min(520);
+    let card_height = 250;
+    let card_x = width.saturating_sub(card_width) / 2;
+    let card_y = height.saturating_sub(card_height) / 2;
+    surface.fill_rect(card_x + 7, card_y + 8, card_width, card_height, Color::rgb(10, 14, 14));
+    surface.fill_rect(card_x, card_y, card_width, card_height, Color::rgb(42, 49, 48));
+    surface.fill_rect(card_x, card_y, 5, card_height, Color::rgb(244, 184, 45));
+
+    let title_width = 8 * 6 * 5;
+    text(surface, card_x + card_width.saturating_sub(title_width) / 2, card_y + 35, 5, b"NEBULAOS", Color::rgb(247, 245, 232));
+    text(surface, card_x + 110, card_y + 91, 2, b"UNDER CONSTRUCTION", Color::rgb(247, 184, 45));
+    text(surface, card_x + 110, card_y + 127, 1, b"PREPARING YOUR WORKSPACE", Color::rgb(193, 204, 194));
+    text(surface, card_x + card_width.saturating_sub(96), card_y + 219, 1, b"v0.0.1-Dev1", Color::rgb(193, 204, 194));
+
+    let bar_x = card_x + 48;
+    let bar_y = card_y + 177;
+    let bar_width = card_width.saturating_sub(96);
+    surface.fill_rect(bar_x, bar_y, bar_width, 18, Color::rgb(13, 18, 18));
+    surface.fill_rect(bar_x + 2, bar_y + 2, bar_width.saturating_sub(4), 14, Color::rgb(63, 72, 69));
+    let filled = bar_width.saturating_sub(4) * progress.min(100) as u32 / 100;
+    surface.fill_rect(bar_x + 2, bar_y + 2, filled, 14, Color::rgb(246, 184, 45));
+    text(surface, bar_x, bar_y + 29, 1, b"INITIALIZING DEVICES", Color::rgb(193, 204, 194));
+    draw_percentage(surface, bar_x + bar_width.saturating_sub(42), bar_y + 29, progress);
+    surface.present();
+}
+
+fn draw_percentage(surface: &mut FramebufferWriter, mut x: u32, y: u32, value: u8) {
+    let hundreds = value / 100;
+    let tens = (value / 10) % 10;
+    let ones = value % 10;
+    if hundreds > 0 {
+        text(surface, x, y, 1, &[b'0' + hundreds], Color::rgb(247, 245, 232));
+        x += 6;
+    }
+    if hundreds > 0 || tens > 0 {
+        text(surface, x, y, 1, &[b'0' + tens], Color::rgb(247, 245, 232));
+        x += 6;
+    }
+    text(surface, x, y, 1, &[b'0' + ones], Color::rgb(247, 245, 232));
+    text(surface, x + 7, y, 1, b"%", Color::rgb(247, 245, 232));
+}
+
+fn draw_window_frame(surface: &mut FramebufferWriter, window: WindowRect, accent: Color) {
+    surface.fill_rect(window.x + 7, window.y + 8, window.width, window.height, Color::rgb(20, 23, 22));
+    surface.fill_rect(window.x, window.y, window.width, 42, Color::rgb(32, 39, 39));
+    surface.fill_rect(window.x, window.y, 4, 42, accent);
+    text(surface, window.x + 20, window.y + 18, 1, b"SETTINGS", Color::rgb(249, 246, 232));
+
+    let close_x = window.x + window.width.saturating_sub(34);
+    surface.fill_rect(close_x, window.y + 8, 24, 24, Color::rgb(58, 65, 63));
+    let close = Color::rgb(249, 246, 232);
+    surface.line((close_x + 7) as i32, (window.y + 15) as i32, (close_x + 17) as i32, (window.y + 25) as i32, close);
+    surface.line((close_x + 17) as i32, (window.y + 15) as i32, (close_x + 7) as i32, (window.y + 25) as i32, close);
+}
+
 fn draw_background(surface: &mut FramebufferWriter, high_contrast: bool) {
     let width = surface.width();
     let height = surface.height();
     for y in 0..height {
-        let t = y as u16 * 255 / height.max(1) as u16;
-        let color = if high_contrast {
-            Color::rgb((3 + t * 4 / 255) as u8, (10 + t * 8 / 255) as u8, (15 + t * 8 / 255) as u8)
-        } else {
-            Color::rgb(
-                (9 + t * 9 / 255) as u8,
-                (24 + t * 20 / 255) as u8,
-                (31 + t * 18 / 255) as u8,
-            )
-        };
+        let t = y as u16 * 20 / height.max(1) as u16;
+        let color = if high_contrast { Color::rgb(27, 29, 28) } else { Color::rgb((84 + t) as u8, (91 + t) as u8, (86 + t) as u8) };
         surface.fill_rect(0, y, width, 1, color);
     }
 
-    let far = Color::rgb(28, 62, 66);
-    let near = Color::rgb(20, 50, 53);
-    let ridge_y = height as i32 * 3 / 5;
-    surface.line(0, ridge_y + 105, width as i32 / 3, ridge_y - 10, far);
-    surface.line(width as i32 / 3, ridge_y - 10, width as i32 * 2 / 3, ridge_y + 80, far);
-    surface.line(width as i32 * 2 / 3, ridge_y + 80, width as i32, ridge_y - 42, far);
-    surface.line(0, ridge_y + 170, width as i32 / 2, ridge_y + 24, near);
-    surface.line(width as i32 / 2, ridge_y + 24, width as i32, ridge_y + 138, near);
+    let panel_x = width.saturating_sub(620) / 2;
+    let panel_y = 94;
+    let panel_width = width.saturating_sub(180).min(620);
+    let panel_height = height.saturating_sub(206).min(380);
+    surface.fill_rect(panel_x + 9, panel_y + 10, panel_width, panel_height, Color::rgb(24, 27, 26));
+    surface.fill_rect(panel_x, panel_y, panel_width, panel_height, Color::rgb(20, 23, 22));
+    surface.fill_rect(panel_x + 7, panel_y + 7, panel_width.saturating_sub(14), panel_height.saturating_sub(14), Color::rgb(245, 184, 45));
+    hazard_stripes(surface, panel_x + 9, panel_y + 9, panel_width - 18, 19);
+    hazard_stripes(surface, panel_x + 9, panel_y + panel_height - 28, panel_width - 18, 19);
+    draw_warning_message(surface, panel_x, panel_y, panel_width, panel_height);
 
-    let glow = Color::rgb(47, 86, 78);
-    for offset in 0..52i32 {
-        surface.line(
-            width as i32 * 2 / 3 + offset * 2,
-            ridge_y - 42 + offset,
-            width as i32,
-            ridge_y - 42 + offset,
-            glow,
-        );
+    let footer_y = height.saturating_sub(19);
+    hazard_stripes(surface, 0, footer_y, width, 19);
+}
+
+fn hazard_stripes(surface: &mut FramebufferWriter, x: u32, y: u32, width: u32, height: u32) {
+    let yellow = Color::rgb(248, 190, 45);
+    let black = Color::rgb(22, 25, 24);
+    for row in 0..height {
+        let mut start = 0;
+        while start < width {
+            let phase = (start + row * 2) % 28;
+            let run = (if phase < 14 { 14 - phase } else { 28 - phase }).min(width - start);
+            let color = if phase < 14 { black } else { yellow };
+            surface.fill_rect(x + start, y + row, run, 1, color);
+            start += run;
+        }
     }
+}
+
+fn draw_warning_message(surface: &mut FramebufferWriter, x: u32, y: u32, width: u32, height: u32) {
+    let black = Color::rgb(25, 28, 26);
+    let orange = Color::rgb(219, 91, 39);
+    let title = b"UNDER CONSTRUCTION";
+    let title_width = title.len() as u32 * 6 * 4;
+    let title_x = x + width.saturating_sub(title_width) / 2;
+    let title_y = y + height / 2 - 35;
+    text(surface, title_x, title_y, 4, title, black);
+    surface.fill_rect(x + 54, title_y + 42, width.saturating_sub(108), 4, orange);
+    let detail = b"WORK IN PROGRESS";
+    let detail_width = detail.len() as u32 * 6 * 2;
+    text(surface, x + width.saturating_sub(detail_width) / 2, title_y + 61, 2, detail, black);
 }
 
 fn draw_top_bar(surface: &mut FramebufferWriter, accent: Color, high_contrast: bool) {
@@ -77,7 +156,7 @@ fn draw_top_bar(surface: &mut FramebufferWriter, accent: Color, high_contrast: b
     surface.fill_rect(34, 25, 7, 7, accent);
     text(surface, 49, 18, 2, b"START", Color::rgb(242, 245, 234));
 
-    text(surface, 154, 19, 1, b"NEBULA   /   WORKSPACE 01", Color::rgb(167, 187, 184));
+    text(surface, 154, 19, 1, b"NEBULAOS  v0.0.1-Dev1", Color::rgb(167, 187, 184));
     let right = width.saturating_sub(118);
     surface.fill_rect(right.saturating_sub(16), 21, 6, 6, accent);
     text(surface, right, 19, 1, b"SYSTEM READY", Color::rgb(225, 233, 223));
@@ -115,54 +194,6 @@ fn draw_launcher(surface: &mut FramebufferWriter, accent: Color, high_contrast: 
 
     surface.fill_rect(28, 184, width - 32, 1, Color::rgb(54, 75, 77));
     text(surface, 30, 204, 1, b"ESC  CLOSE MENU", Color::rgb(147, 174, 169));
-}
-
-fn draw_settings_window(surface: &mut FramebufferWriter, window: WindowRect, settings: &SettingsApp) {
-    let accent = settings.accent();
-    surface.fill_rect(window.x + 8, window.y + 9, window.width, window.height, Color::rgb(5, 14, 18));
-    surface.fill_rect(window.x, window.y, window.width, window.height, Color::rgb(23, 38, 44));
-    surface.fill_rect(window.x, window.y, window.width, 42, Color::rgb(14, 27, 33));
-    surface.fill_rect(window.x, window.y, 3, 42, accent);
-    text(surface, window.x + 20, window.y + 17, 1, b"SETTINGS", Color::rgb(240, 244, 233));
-
-    let close_x = window.x + window.width.saturating_sub(34);
-    surface.fill_rect(close_x, window.y + 8, 24, 24, Color::rgb(40, 56, 61));
-    let close_color = Color::rgb(228, 236, 226);
-    surface.line((close_x + 7) as i32, (window.y + 15) as i32, (close_x + 17) as i32, (window.y + 25) as i32, close_color);
-    surface.line((close_x + 17) as i32, (window.y + 15) as i32, (close_x + 7) as i32, (window.y + 25) as i32, close_color);
-
-    text(surface, window.x + 28, window.y + 68, 1, b"PERSONALIZATION", accent);
-    text(surface, window.x + 28, window.y + 96, 1, b"ACCENT COLOR", Color::rgb(228, 236, 226));
-    text(surface, window.x + 28, window.y + 115, 1, b"CHOOSE A COLOR FOR THE DESKTOP", Color::rgb(147, 174, 169));
-
-    let swatches = [
-        (Color::rgb(105, 218, 185), 28u32),
-        (Color::rgb(247, 177, 82), 70u32),
-        (Color::rgb(102, 181, 232), 112u32),
-    ];
-    for (color, offset) in swatches {
-        let x = window.x + offset;
-        let y = window.y + 140;
-        surface.fill_rect(x, y, 28, 28, color);
-        if color.red == accent.red && color.green == accent.green && color.blue == accent.blue {
-            surface.fill_rect(x - 3, y - 3, 34, 2, Color::rgb(241, 245, 233));
-            surface.fill_rect(x - 3, y + 29, 34, 2, Color::rgb(241, 245, 233));
-            surface.fill_rect(x - 3, y - 3, 2, 34, Color::rgb(241, 245, 233));
-            surface.fill_rect(x + 29, y - 3, 2, 34, Color::rgb(241, 245, 233));
-        }
-    }
-
-    surface.fill_rect(window.x + 28, window.y + 191, window.width.saturating_sub(56), 1, Color::rgb(54, 75, 77));
-    text(surface, window.x + 28, window.y + 211, 1, b"HIGH CONTRAST", Color::rgb(228, 236, 226));
-    text(surface, window.x + 28, window.y + 229, 1, b"INCREASE UI SEPARATION", Color::rgb(147, 174, 169));
-    let toggle_x = window.x + window.width.saturating_sub(76);
-    let toggle_color = if settings.high_contrast() { accent } else { Color::rgb(70, 89, 91) };
-    surface.fill_rect(toggle_x, window.y + 211, 44, 22, toggle_color);
-    let knob_x = if settings.high_contrast() { toggle_x + 25 } else { toggle_x + 3 };
-    surface.fill_rect(knob_x, window.y + 214, 16, 16, Color::rgb(243, 245, 233));
-
-    surface.fill_rect(window.x + 28, window.y + window.height.saturating_sub(44), window.width.saturating_sub(56), 1, Color::rgb(54, 75, 77));
-    text(surface, window.x + 28, window.y + window.height.saturating_sub(27), 1, b"NEBULAOS  /  DISPLAY SETTINGS", Color::rgb(132, 159, 155));
 }
 
 fn draw_pointer(surface: &mut FramebufferWriter, x: u32, y: u32) {
@@ -205,7 +236,7 @@ fn text(surface: &mut FramebufferWriter, mut x: u32, y: u32, scale: u32, bytes: 
 }
 
 fn glyph(byte: u8) -> [u8; 7] {
-    match byte {
+    match byte.to_ascii_uppercase() {
         b'A' => [0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11],
         b'B' => [0x1E, 0x11, 0x11, 0x1E, 0x11, 0x11, 0x1E],
         b'C' => [0x0E, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0E],
@@ -234,8 +265,19 @@ fn glyph(byte: u8) -> [u8; 7] {
         b'Z' => [0x1F, 0x01, 0x02, 0x04, 0x08, 0x10, 0x1F],
         b'0' => [0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E],
         b'1' => [0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E],
+        b'2' => [0x0E, 0x11, 0x01, 0x02, 0x04, 0x08, 0x1F],
+        b'3' => [0x1E, 0x01, 0x01, 0x0E, 0x01, 0x01, 0x1E],
+        b'4' => [0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02],
+        b'5' => [0x1F, 0x10, 0x10, 0x1E, 0x01, 0x01, 0x1E],
+        b'6' => [0x0E, 0x10, 0x10, 0x1E, 0x11, 0x11, 0x0E],
+        b'7' => [0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08],
+        b'8' => [0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E],
+        b'9' => [0x0E, 0x11, 0x11, 0x0F, 0x01, 0x01, 0x0E],
         b' ' => [0; 7],
         b'/' => [0x01, 0x02, 0x02, 0x04, 0x08, 0x08, 0x10],
+        b'%' => [0x11, 0x02, 0x04, 0x08, 0x11, 0x00, 0x00],
+        b'.' => [0x00, 0x00, 0x00, 0x00, 0x00, 0x06, 0x06],
+        b'-' => [0x00, 0x00, 0x00, 0x1F, 0x00, 0x00, 0x00],
         _ => [0; 7],
     }
 }

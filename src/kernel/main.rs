@@ -80,9 +80,8 @@ pub extern "C" fn kernel_main(boot_magic: u32, boot_info: *const u8) -> ! {
     let mut settings = SettingsApp::new();
     let mut window_manager = WindowManager::new(screen_width, screen_height);
     if let Some(screen) = display.as_mut() {
-        userspace::desktop::render(screen, &window_manager, &settings);
-        screen.present();
-        serial_write(b"Desktop rendered\r\n");
+        userspace::desktop::render_boot_screen(screen, 0);
+        serial_write(b"Boot screen displayed\r\n");
     }
 
     let mut keyboard = match Keyboard::initialize() {
@@ -105,6 +104,23 @@ pub extern "C" fn kernel_main(boot_magic: u32, boot_info: *const u8) -> ! {
             None
         }
     };
+
+    serial_write(b"System initialization complete; starting 10-second progress.\r\n");
+    for step in 1..=10u8 {
+        pit_wait_one_second();
+        if let Some(screen) = display.as_mut() {
+            userspace::desktop::render_boot_screen(screen, step * 10);
+        }
+    }
+    pit_wait_50ms();
+    pit_wait_50ms();
+    pit_wait_50ms();
+
+    if let Some(screen) = display.as_mut() {
+        userspace::desktop::render(screen, &window_manager, &settings);
+        screen.present();
+        serial_write(b"Desktop loaded\r\n");
+    }
 
     serial_write(b"Polling input; typed keys are echoed to serial.\r\n");
     loop {
@@ -130,6 +146,7 @@ pub extern "C" fn kernel_main(boot_magic: u32, boot_info: *const u8) -> ! {
                     event.delta_x,
                     event.delta_y,
                     event.buttons,
+                    event.scroll_delta,
                     &mut settings,
                 );
                 if redraw {
@@ -173,6 +190,32 @@ fn serial_write_byte(byte: u8) {
             asm!("pause", options(nomem, nostack, preserves_flags));
         }
         write_port(COM1, byte);
+    }
+}
+
+fn pit_wait_one_second() {
+    for _ in 0..20 {
+        pit_wait_50ms();
+    }
+}
+
+fn pit_wait_50ms() {
+    const PIT_CHANNEL_2: u16 = 0x42;
+    const PIT_COMMAND: u16 = 0x43;
+    const SPEAKER_PORT: u16 = 0x61;
+    const DIVISOR: u16 = 59_659;
+
+    unsafe {
+        let speaker = read_port(SPEAKER_PORT) & !0x02;
+        write_port(SPEAKER_PORT, speaker & !0x01);
+        write_port(PIT_COMMAND, 0xB0);
+        write_port(PIT_CHANNEL_2, DIVISOR as u8);
+        write_port(PIT_CHANNEL_2, (DIVISOR >> 8) as u8);
+        write_port(SPEAKER_PORT, speaker | 0x01);
+
+        while read_port(SPEAKER_PORT) & 0x20 == 0 {
+            asm!("pause", options(nomem, nostack, preserves_flags));
+        }
     }
 }
 
