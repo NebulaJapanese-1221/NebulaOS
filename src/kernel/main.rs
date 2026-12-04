@@ -21,6 +21,7 @@ use kernel::memory::heap::KernelHeapAllocator;
 use kernel::memory::virtual_memory::{VirtualMemory, KERNEL_HEAP_SIZE, KERNEL_HEAP_START};
 use userspace::apps::settings::SettingsApp;
 use userspace::apps::terminal::TerminalApp;
+use userspace::apps::task_manager::TaskManagerApp;
 use userspace::process::{self, ProcessTable, USER_ADDRESS_END, USER_ADDRESS_START};
 use userspace::desktop::window_manager::WindowManager;
 use drivers::keyboard::Keyboard;
@@ -201,7 +202,7 @@ pub extern "C" fn kernel_main(boot_magic: u32, boot_info: *const u8) -> ! {
     let screen_height = display.as_ref().map_or(600, FramebufferWriter::height);
     let mut settings = SettingsApp::new();
     let mut terminal = TerminalApp::new();
-    let mut window_manager = WindowManager::new(screen_width, screen_height);
+    let mut task_manager = TaskManagerApp::new();
     if let Some(screen) = display.as_mut() {
         userspace::desktop::render_boot_screen(screen, 0);
         serial_write(b"Boot screen displayed\r\n");
@@ -250,6 +251,12 @@ pub extern "C" fn kernel_main(boot_magic: u32, boot_info: *const u8) -> ! {
         screen.present();
         serial_write(b"Desktop loaded\r\n");
     }
+
+    // Add some example tasks
+    task_manager.add_task("System Update", 1);
+    task_manager.add_task("Review Project Plans", 2);
+    task_manager.add_task("Email Team", 0);
+
 
     serial_write(b"Polling input; typed keys are echoed to serial.\r\n");
     loop {

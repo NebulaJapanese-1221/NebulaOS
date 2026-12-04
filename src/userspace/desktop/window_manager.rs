@@ -9,6 +9,17 @@ pub struct WindowRect {
     pub height: u32,
 }
 
+impl Default for WindowRect {
+    fn default() -> Self {
+        Self {
+            x: 0,
+            y: 0,
+            width: 1,
+            height: 1,
+        }
+    }
+}
+
 pub struct WindowManager {
     screen_width: u32,
     screen_height: u32,
@@ -18,6 +29,7 @@ pub struct WindowManager {
     launcher_open: bool,
     settings_window: Option<WindowRect>,
     terminal_window: Option<WindowRect>,
+    task_manager_window: Option<WindowRect>,
     terminal_focused: bool,
     dragging: Option<(WindowKind, u32, u32)>,
 }
@@ -26,6 +38,7 @@ pub struct WindowManager {
 enum WindowKind {
     Settings,
     Terminal,
+    TaskManager,
 }
 
 impl WindowManager {
@@ -39,6 +52,7 @@ impl WindowManager {
             launcher_open: false,
             settings_window: None,
             terminal_window: None,
+            task_manager_window: None,
             terminal_focused: false,
             dragging: None,
         }
@@ -64,6 +78,10 @@ impl WindowManager {
         self.terminal_focused && self.terminal_window.is_some()
     }
 
+    pub fn task_manager_window(&self) -> Option<WindowRect> {
+        self.task_manager_window
+    }
+
     pub fn handle_escape(&mut self) -> bool {
         if self.launcher_open {
             self.launcher_open = false;
@@ -75,6 +93,10 @@ impl WindowManager {
             return true;
         }
         if self.settings_window.take().is_some() {
+            self.dragging = None;
+            return true;
+        }
+        if self.task_manager_window.take().is_some() {
             self.dragging = None;
             return true;
         }
@@ -143,12 +165,33 @@ impl WindowManager {
         changed
     }
 
+    pub fn handle_task_manager_launch(&mut self, screen_width: u32, screen_height: u32) {
+        let width = screen_width.saturating_sub(48).min(540);
+        let height = screen_height.saturating_sub(80).min(400);
+        self.task_manager_window = Some(WindowRect {
+            x: screen_width.saturating_sub(width) / 2,
+            y: 58 + screen_height.saturating_sub(58 + height) / 2,
+            width,
+            height,
+        });
+    }
+
     pub fn handle_key(&self, byte: u8, terminal: &mut TerminalApp) -> bool {
         if self.terminal_focused() {
             terminal.handle_key(byte);
             return true;
         }
         false
+    }
+
+    pub fn handle_task_manager_key(&mut self, byte: u8) -> bool {
+        let changed = if let Some(window) = self.task_manager_window {
+            let task_manager_focused = true; // Simplified for now
+            task_manager_focused
+        } else {
+            false
+        };
+        changed
     }
 
     fn handle_click(&mut self, settings: &mut SettingsApp) -> bool {
@@ -204,16 +247,47 @@ impl WindowManager {
             }
         }
 
+        if let Some(window) = self.task_manager_window {
+            if self.pointer_y >= window.y && self.pointer_y < window.y + 42 {
+                if self.pointer_x >= window.x + window.width.saturating_sub(42) {
+                    self.task_manager_window = None;
+                    self.dragging = None;
+                } else {
+                    self.dragging = Some((WindowKind::TaskManager, self.pointer_x - window.x, self.pointer_y - window.y));
+                }
+                return true;
+            }
+
+            if self.pointer_x >= window.x
+                && self.pointer_x < window.x + window.width
+                && self.pointer_y >= window.y
+                && self.pointer_y < window.y + window.height
+            {
+                return true;
+            }
+        }
+
         if self.launcher_open {
             let settings_selected = (24..238).contains(&self.pointer_x)
                 && (124..174).contains(&self.pointer_y);
             let terminal_selected = (24..238).contains(&self.pointer_x)
                 && (174..220).contains(&self.pointer_y);
+            let task_manager_selected = (24..238).contains(&self.pointer_x)
+                && (220..266).contains(&self.pointer_y);
             self.launcher_open = false;
             if settings_selected {
                 self.open_settings();
             } else if terminal_selected {
                 self.open_terminal();
+            } else if task_manager_selected {
+                let width = self.screen_width.saturating_sub(48).min(540);
+                let height = self.screen_height.saturating_sub(80).min(400);
+                self.task_manager_window = Some(WindowRect {
+                    x: self.screen_width.saturating_sub(width) / 2,
+                    y: 58 + self.screen_height.saturating_sub(58 + height) / 2,
+                    width,
+                    height,
+                });
             }
             return true;
         }
@@ -243,5 +317,16 @@ impl WindowManager {
             height,
         });
         self.terminal_focused = true;
+    }
+
+    pub fn launch_task_manager(&mut self, screen_width: u32, screen_height: u32) {
+        let width = screen_width.saturating_sub(48).min(540);
+        let height = screen_height.saturating_sub(80).min(400);
+        self.task_manager_window = Some(WindowRect {
+            x: screen_width.saturating_sub(width) / 2,
+            y: 58 + screen_height.saturating_sub(58 + height) / 2,
+            width,
+            height,
+        });
     }
 }

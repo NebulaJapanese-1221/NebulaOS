@@ -32,6 +32,164 @@ pub fn render(
     draw_pointer(surface, pointer_x, pointer_y);
 }
 
+pub fn render_task_manager(
+    surface: &mut FramebufferWriter,
+    tasks: &[Task],
+    task_count: usize,
+) {
+    let accent = Color::rgb(105, 218, 185);
+    const TASK_WIDTH: u32 = 148;
+    const TASK_HEIGHT: u32 = 18;
+    const STATUS_HEIGHT: u32 = 34;
+
+    surface.fill_rect(14, 48, TASK_WIDTH.max(1), STATUS_HEIGHT, Color::rgb(13, 20, 23));
+    draw_text(surface, 60, 60, 1, b"TASK MANAGER", accent);
+    draw_text(surface, 574, 60, 1, b"[Q] CLOSE", Color::rgb(145, 162, 167));
+
+    if task_count > 0 {
+        for (i, task) in tasks.iter().enumerate() {
+            let task_y = 64 + i as u32 * TASK_HEIGHT.min(task_count as u32).min(TASK_HEIGHT);
+
+            // Background based on status
+            let bg_color = match task.status {
+                TaskStatus::Pending => Color::rgb(38, 52, 56),
+                TaskStatus::Active => Color::rgb(42, 50, 54),
+                TaskStatus::Completed => Color::rgb(24, 31, 35),
+            };
+            surface.fill_rect(20, task_y, TASK_WIDTH.saturating_sub(16), STATUS_HEIGHT, bg_color);
+
+            // Priority indicator
+            let priority_color = if task.priority == 0 {
+                Color::rgb(63, 72, 69)
+            } else if task.priority == 1 {
+                Color::rgb(246, 184, 45)
+            } else {
+                Color::rgb(105, 218, 185)
+            };
+            surface.fill_rect(26, task_y + STATUS_HEIGHT / 4 - 4, 8, 4, priority_color);
+
+            // Task description
+            draw_task_text(surface, 36, task_y + 9, task.description.as_bytes(), Color::rgb(247, 245, 232));
+
+            // Status area
+            const STATUS_AREA_RIGHT: u32 = TASK_WIDTH.saturating_sub(60);
+            let status_x = 14 + TASK_WIDTH - STATUS_AREA_RIGHT;
+
+            // Click to toggle status (visual indicator)
+            match task.status {
+                TaskStatus::Pending => {
+                    surface.fill_rect(status_x, task_y + 8, 6, 6, Color::rgb(63, 72, 69));
+                }
+                TaskStatus::Active => {
+                    surface.fill_rect(status_x, task_y + 8, 6, 6, Color::rgb(105, 218, 185));
+                }
+                TaskStatus::Completed => {
+                    surface.fill_circle(status_x + 3, task_y + 9, 4, Color::rgb(215, 218, 207));
+                }
+            }
+
+            // Status labels
+            let status_label = match task.status {
+                TaskStatus::Pending => b"PENDING",
+                TaskStatus::Active => b"ACTIVE",
+                TaskStatus::Completed => b"DONE",
+            };
+            draw_text(surface, 130, task_y + 9, 1, status_label, Color::rgb(250, 252, 249));
+        }
+    } else {
+        draw_help_text(surface, 60, 62, accent);
+    }
+}
+
+fn draw_task_text(surface: &mut FramebufferWriter, x: u32, y: u32, text: &[u8], color: Color) {
+    for byte in text {
+        let rows = glyph(*byte);
+        for (row_index, bits) in rows.iter().enumerate() {
+            for column in 0..5 {
+                if bits & (1 << (4 - column)) != 0 {
+                    surface.fill_rect(x + column as u32 * 6, y + row_index as u32 * 8, 6, 8, color);
+                }
+            }
+        }
+    }
+}
+
+fn draw_text(surface: &mut FramebufferWriter, mut x: u32, y: u32, scale: u32, bytes: &[u8], color: Color) {
+    for byte in bytes {
+        let rows = glyph(*byte);
+        for (row_index, bits) in rows.iter().enumerate() {
+            for column in 0..5 {
+                if bits & (1 << (4 - column)) != 0 {
+                    surface.fill_rect(x + column * scale, y + row_index as u32 * scale, scale, scale, color);
+                }
+            }
+        }
+        x += 6 * scale;
+    }
+}
+
+fn glyph(byte: u8) -> [u8; 7] {
+    match byte.to_ascii_uppercase() {
+        b'A' => [14,17,17,31,17,17,17],
+        b'B' => [30,17,17,30,17,17,30],
+        b'C' => [14,17,16,16,16,17,14],
+        b'D' => [30,17,17,17,17,17,30],
+        b'E' => [31,16,16,30,16,16,31],
+        b'F' => [31,16,16,30,16,16,16],
+        b'G' => [14,17,16,23,17,17,15],
+        b'H' => [17,17,17,31,17,17,17],
+        b'I' => [31,4,4,4,4,4,31],
+        b'J' => [7,2,2,2,18,18,12],
+        b'K' => [17,18,20,24,20,18,17],
+        b'L' => [16,16,16,16,16,16,31],
+        b'M' => [17,27,21,21,17,17,17],
+        b'N' => [17,25,21,19,17,17,17],
+        b'O' => [14,17,17,17,17,17,14],
+        b'P' => [30,17,17,30,16,16,16],
+        b'Q' => [14,17,17,17,21,18,13],
+        b'R' => [30,17,17,30,20,18,17],
+        b'S' => [15,16,16,14,1,1,30],
+        b'T' => [31,4,4,4,4,4,4],
+        b'U' => [17,17,17,17,17,17,14],
+        b'V' => [17,17,17,17,17,10,4],
+        b'W' => [17,17,17,21,21,21,10],
+        b'X' => [17,17,10,4,10,17,17],
+        b'Y' => [17,17,10,4,4,4,4],
+        b'Z' => [31,1,2,4,8,16,31],
+        b'0' => [14,17,19,21,25,17,14],
+        b'1' => [4,12,4,4,4,4,14],
+        b'2' => [14,17,1,2,4,8,31],
+        b'3' => [30,1,1,14,1,1,30],
+        b'4' => [2,6,10,18,31,2,2],
+        b'5' => [31,16,16,30,1,1,30],
+        b'6' => [14,16,16,30,17,17,14],
+        b'7' => [31,1,2,4,8,8,8],
+        b'8' => [14,17,17,14,17,17,14],
+        b'9' => [14,17,17,15,1,1,14],
+        b' ' => [0;7],
+        _ => [0;7],
+    }
+}
+
+fn draw_circle(surface: &mut FramebufferWriter, x: u32, y: u32, radius: u32, color: Color) {
+    for dy in -radius as i32..=radius as i32 {
+        let dy = dy as u32;
+        let x1 = x + (radius - dy) as u32;
+        let x2 = x + radius * 2 - (radius - dy) as u32;
+        for dx in -(radius - dy) as i32..=(radius - dy) as i32 {
+            let dx = dx.abs() as u32;
+            surface.fill_rect(x1, y + dy, 4, 1, color);
+            if x1 != x2 {
+                surface.fill_rect(x2, y + dy, 4, 1, color);
+            }
+        }
+    }
+}
+
+fn draw_help_text(surface: &mut FramebufferWriter, x: u32, y: u32, accent: Color) {
+    draw_text(surface, x + 8, y + 6, 1, b"NO TASKS - ADD WITH LAUNCHER", Color::rgb(145, 162, 167));
+}
+
 pub fn render_boot_screen(surface: &mut FramebufferWriter, progress: u8) {
     let width = surface.width();
     let height = surface.height();
@@ -223,6 +381,13 @@ fn draw_launcher(surface: &mut FramebufferWriter, accent: Color, high_contrast: 
 
     surface.fill_rect(28, 229, width - 32, 1, Color::rgb(54, 75, 77));
     text(surface, 30, 240, 1, b"ESC  CLOSE MENU", Color::rgb(147, 174, 169));
+
+    surface.fill_rect(28, 256, width - 32, 42, Color::rgb(38, 58, 61));
+    surface.fill_rect(28, 256, 3, 42, Color::rgb(245, 184, 45));
+    surface.fill_rect(43, 268, 18, 18, Color::rgb(245, 184, 45));
+    surface.fill_rect(47, 272, 10, 10, Color::rgb(24, 39, 45));
+    text(surface, 70, 269, 1, b"TASK MANAGER", Color::rgb(240, 244, 233));
+    text(surface, 70, 283, 1, b"MANAGE YOUR TASKS", Color::rgb(147, 174, 169));
 }
 
 fn draw_pointer(surface: &mut FramebufferWriter, x: u32, y: u32) {
