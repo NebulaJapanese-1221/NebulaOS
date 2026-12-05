@@ -22,6 +22,7 @@ extern crate alloc;
 use core::arch::asm;
 use core::panic::PanicInfo;
 use alloc::boxed::Box;
+use alloc::vec::Vec;
 
 #[path = "../drivers/mod.rs"]
 mod drivers;
@@ -35,6 +36,11 @@ use kernel::framebuffer::FramebufferWriter;
 use kernel::memory::frame_allocator::FrameAllocator;
 use kernel::memory::heap::KernelHeapAllocator;
 use kernel::memory::virtual_memory::{VirtualMemory, KERNEL_HEAP_SIZE, KERNEL_HEAP_START};
+use kernel::pci::{self, PciDevice};
+use kernel::rtc;
+use kernel::acpi;
+use kernel::ahci;
+use kernel::zfs;
 use userspace::apps::settings::SettingsApp;
 use userspace::apps::terminal::TerminalApp;
 use userspace::apps::task_manager::TaskManagerApp;
@@ -55,7 +61,7 @@ extern "C" {
 }
 
 #[no_mangle]
-pub extern "C" fn kernel_main(boot_magic: u32, boot_info: *const u8) -> ! {
+pub extern "C" fn kernel_main(boot_magic: u32, boot_info_ptr: *const u8) -> ! {
     kernel::serial::initialize();
     unsafe { kernel::exceptions::initialize(); }
     unsafe { kernel::interrupts::initialize(); }
@@ -68,7 +74,7 @@ pub extern "C" fn kernel_main(boot_magic: u32, boot_info: *const u8) -> ! {
     }
 
     serial_write(b"Boot protocol: Multiboot2\r\n");
-    let boot_info = match unsafe { kernel::BootInfo::parse(boot_info) } {
+    let boot_info = match unsafe { kernel::BootInfo::parse(boot_info_ptr) } {
         Ok(info) => info,
         Err(_) => {
             serial_write(b"Boot info parse failed\r\n");
@@ -143,6 +149,118 @@ pub extern "C" fn kernel_main(boot_magic: u32, boot_info: *const u8) -> ! {
     } else {
         serial_write(b"Kernel heap mapping failed\r\n");
         halt();
+    }
+
+    serial_write(b"Initializing RTC...\r\n");
+    rtc::initialize();
+    let timestamp = rtc::current_timestamp();
+    let dt = rtc::current_datetime();
+    serial_write(b"RTC: ");
+    serial_write(rtc::format_timestamp(timestamp).as_ref());
+    serial_write(b"\r\n");
+
+    serial_write(b"Enumerating PCI devices...\r\n");
+    let pci_devices = pci::enumerate();
+    serial_write(b"Found ");
+    serial_write_hex(pci_devices.len() as u64);
+    serial_write(b" PCI devices\r\n");
+
+    for dev in &pci_devices {
+        serial_write(b"  PCI ");
+        serial_write_hex(dev.address.bus as u64);
+        serial_write(b":");
+        serial_write_hex(dev.address.device as u64);
+        serial_write(b":");
+        serial_write_hex(dev.address.function as u64);
+        serial_write(b" VID=");
+        serial_write_hex(dev.vendor_id as u64);
+        serial_write(b" DID=");
+        serial_write_hex(dev.device_id as u64);
+        serial_write(b" Class=");
+        serial_write_hex(dev.class_code as u64);
+        serial_write(b"/");
+        serial_write_hex(dev.subclass as u64);
+        serial_write(b"/");
+        serial_write_hex(dev.prog_if as u64);
+        serial_write(b"\r\n");
+    }
+
+    serial_write(b"Initializing ACPI...\r\n");
+    match acpi::AcpiTables::parse(boot_info.memory_map(), boot_info.reserved_region()) {
+        Ok(acpi_tables) => {
+            serial_write(b"ACPI tables parsed successfully\r\n");
+            if let Some(fadt) = &acpi_tables.fadt {
+                serial_write(b"FADT found, PM1a_CNT_BLK=");
+                serial_write_hex(acpi::pm1a_control_block(fadt) as u64);
+                serial_write(b"\r\n");
+            }
+            if let Some(madt) = &acpi_tables.madt {
+                serial_write(b"MADT found, ");
+                serial_write_hex(acpi_tables.local_apics.len() as u64);
+                serial_write(b" local APICs, ");
+                serial_write_hex(acpi_tables.io_apics.len() as u64);
+                serial_write(b" IO APICs\r\n");
+            }
+        }
+        Err(e) => {
+            serial_write(b"ACPI initialization failed: ");
+            serial_write_hex(e as u64);
+            serial_write(b"\r\n");
+        }
+    }
+
+    serial_write(b"Probing AHCI controller...\r\n");
+    if let Some(ahci_dev) = pci::find_ahci_controller() {
+        serial_write(b"AHCI controller found at ");
+        serial_write_hex(ahci_dev.address.bus as u64);
+        serial_write(b":");
+        serial_write_hex(ahci_dev.address.device as u64);
+        serial_write(b":");
+        serial_write_hex(ahci_dev.address.function as u64);
+        serial_write(b"\r\n");
+
+        pci::enable_bus_master(&ahci_dev);
+        pci::enable_memory_space(&ahci_dev);
+
+        match unsafe { ahci::AhciController::new(&ahci_dev, &mut frames, &mut virtual_memory) } {
+            Ok(mut ahci) => {
+                serial_write(b"AHCI controller initialized\r\n");
+                for i in 0..ahci.num_ports {
+                    if let Some(info) = ahci.port_info(i) {
+                        serial_write(b"  Port ");
+                        serial_write_hex(i as u64);
+                        serial_write(b": ");
+                        serial_write_hex(info.total_sectors);
+                        serial_write(b" sectors, model: ");
+                        // Can't easily print string here, skip
+                        serial_write(b"\r\n");
+                    }
+                }
+
+                serial_write(b"Attempting ZFS mount on first AHCI port...\r\n");
+                let mut zfs_dev = AhciBlockDevice { controller: &mut ahci, port: 0 };
+                match unsafe { zfs::ZfsFilesystem::new(&mut zfs_dev as *mut dyn zfs::BlockDevice) } {
+                    Ok(zfs) => {
+                        serial_write(b"ZFS filesystem mounted successfully\r\n");
+                        serial_write(b"Block size: ");
+                        serial_write_hex(zfs.block_size);
+                        serial_write(b"\r\n");
+                    }
+                    Err(e) => {
+                        serial_write(b"ZFS mount failed: ");
+                        serial_write_hex(e as u64);
+                        serial_write(b"\r\n");
+                    }
+                }
+            }
+            Err(e) => {
+                serial_write(b"AHCI initialization failed: ");
+                serial_write_hex(e as u64);
+                serial_write(b"\r\n");
+            }
+        }
+    } else {
+        serial_write(b"No AHCI controller found\r\n");
     }
 
     let mut elf_probe = [0u8; 121];
@@ -268,11 +386,9 @@ pub extern "C" fn kernel_main(boot_magic: u32, boot_info: *const u8) -> ! {
         serial_write(b"Desktop loaded\r\n");
     }
 
-    // Add some example tasks
     task_manager.add_task("System Update", 1);
     task_manager.add_task("Review Project Plans", 2);
     task_manager.add_task("Email Team", 0);
-
 
     serial_write(b"Polling input; typed keys are echoed to serial.\r\n");
     loop {
@@ -320,9 +436,39 @@ pub extern "C" fn kernel_main(boot_magic: u32, boot_info: *const u8) -> ! {
     }
 }
 
+struct AhciBlockDevice<'a> {
+    controller: &'a mut ahci::AhciController,
+    port: u8,
+}
+
+impl zfs::BlockDevice for AhciBlockDevice<'_> {
+    fn read_blocks(&mut self, lba: u64, count: u32, buffer: *mut u8) -> Result<(), zfs::ZfsError> {
+        self.controller.read_sectors(self.port, lba, count, buffer)
+            .map_err(|_| zfs::ZfsError::IoError)
+    }
+
+    fn block_size(&self) -> u32 {
+        512
+    }
+}
+
 fn serial_write(bytes: &[u8]) {
     kernel::log::record(bytes);
     for &byte in bytes {
+        unsafe {
+            while read_port(COM1 + 5) & 0x20 == 0 {
+                asm!("pause", options(nomem, nostack, preserves_flags));
+            }
+            write_port(COM1, byte);
+        }
+    }
+}
+
+fn serial_write_hex(value: u64) {
+    kernel::log::record(b"0x");
+    for shift in (0..16).rev() {
+        let digit = ((value >> (shift * 4)) & 0xF) as u8;
+        let byte = if digit < 10 { b'0' + digit } else { b'A' + digit - 10 };
         unsafe {
             while read_port(COM1 + 5) & 0x20 == 0 {
                 asm!("pause", options(nomem, nostack, preserves_flags));

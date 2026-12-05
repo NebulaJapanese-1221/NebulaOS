@@ -32,3 +32,6 @@ panic = "abort"
 panic = "abort"
 lto = true
 codegen-units = 1
+
+[dependencies]
+heapless = { version = "0.8", default-features = false, features = ["const-generics"] }

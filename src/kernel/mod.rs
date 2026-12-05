@@ -21,6 +21,11 @@ pub mod interrupts;
 pub mod log;
 pub mod framebuffer;
 pub mod memory;
+pub mod pci;
+pub mod rtc;
+pub mod acpi;
+pub mod ahci;
+pub mod zfs;
 pub mod serial;
 
 pub use boot_info::BootInfo;
