@@ -26,6 +26,7 @@ pub mod rtc;
 pub mod acpi;
 pub mod ahci;
 pub mod zfs;
+pub mod vfs;
 pub mod serial;
 
 pub use boot_info::BootInfo;

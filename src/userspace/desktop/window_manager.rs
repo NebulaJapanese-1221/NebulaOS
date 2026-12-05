@@ -16,6 +16,7 @@
 
 use crate::userspace::apps::settings::SettingsApp;
 use crate::userspace::apps::terminal::TerminalApp;
+use crate::userspace::apps::file_manager::FileManagerApp;
 
 #[derive(Clone, Copy)]
 pub struct WindowRect {
@@ -46,7 +47,9 @@ pub struct WindowManager {
     settings_window: Option<WindowRect>,
     terminal_window: Option<WindowRect>,
     task_manager_window: Option<WindowRect>,
+    file_manager_window: Option<WindowRect>,
     terminal_focused: bool,
+    file_manager_focused: bool,
     dragging: Option<(WindowKind, u32, u32)>,
 }
 
@@ -55,6 +58,7 @@ enum WindowKind {
     Settings,
     Terminal,
     TaskManager,
+    FileManager,
 }
 
 impl WindowManager {
@@ -94,6 +98,14 @@ impl WindowManager {
         self.terminal_focused && self.terminal_window.is_some()
     }
 
+    pub fn file_manager_window(&self) -> Option<WindowRect> {
+        self.file_manager_window
+    }
+
+    pub fn file_manager_focused(&self) -> bool {
+        self.file_manager_focused && self.file_manager_window.is_some()
+    }
+
     pub fn task_manager_window(&self) -> Option<WindowRect> {
         self.task_manager_window
     }
@@ -105,6 +117,11 @@ impl WindowManager {
         }
         if self.terminal_focused && self.terminal_window.take().is_some() {
             self.terminal_focused = false;
+            self.dragging = None;
+            return true;
+        }
+        if self.file_manager_focused && self.file_manager_window.take().is_some() {
+            self.file_manager_focused = false;
             self.dragging = None;
             return true;
         }
@@ -154,12 +171,23 @@ impl WindowManager {
                     );
                 }
             }
+            if let Some(window) = self.file_manager_window {
+                if self.pointer_x >= window.x
+                    && self.pointer_x < window.x + window.width
+                    && self.pointer_y >= window.y
+                    && self.pointer_y < window.y + window.height
+                {
+                    changed = true;
+                }
+            }
         }
 
         if let (Some((kind, offset_x, offset_y)), true) = (self.dragging, left_down) {
             let window = match kind {
                 WindowKind::Settings => self.settings_window.as_mut(),
                 WindowKind::Terminal => self.terminal_window.as_mut(),
+                WindowKind::TaskManager => self.task_manager_window.as_mut(),
+                WindowKind::FileManager => self.file_manager_window.as_mut(),
             };
             if let Some(window) = window {
                 let max_x = self.screen_width.saturating_sub(window.width);
@@ -196,6 +224,41 @@ impl WindowManager {
         if self.terminal_focused() {
             terminal.handle_key(byte);
             return true;
+        }
+        false
+    }
+
+    pub fn handle_file_manager_key(&mut self, byte: u8, file_manager: &mut FileManagerApp) -> bool {
+        if self.file_manager_focused() {
+            if let Some(window) = self.file_manager_window {
+                file_manager.handle_key(byte);
+                return true;
+            }
+        }
+        false
+    }
+
+    pub fn handle_file_manager_mouse(&mut self, file_manager: &mut FileManagerApp, buttons: u8) -> bool {
+        if self.file_manager_focused() {
+            if let Some(window) = self.file_manager_window {
+                return file_manager.handle_mouse(self.pointer_x, self.pointer_y, buttons, window);
+            }
+        }
+        false
+    }
+
+    pub fn handle_file_manager_scroll(&mut self, file_manager: &mut FileManagerApp, delta: i8) -> bool {
+        if self.file_manager_focused() {
+            if let Some(window) = self.file_manager_window {
+                if self.pointer_x >= window.x
+                    && self.pointer_x < window.x + window.width
+                    && self.pointer_y >= window.y
+                    && self.pointer_y < window.y + window.height
+                {
+                    file_manager.handle_scroll(delta);
+                    return true;
+                }
+            }
         }
         false
     }
@@ -283,6 +346,31 @@ impl WindowManager {
             }
         }
 
+        if let Some(window) = self.file_manager_window {
+            if self.pointer_y >= window.y && self.pointer_y < window.y + 42 {
+                self.terminal_focused = false;
+                self.file_manager_focused = true;
+                if self.pointer_x >= window.x + window.width.saturating_sub(42) {
+                    self.file_manager_window = None;
+                    self.file_manager_focused = false;
+                    self.dragging = None;
+                } else {
+                    self.dragging = Some((WindowKind::FileManager, self.pointer_x - window.x, self.pointer_y - window.y));
+                }
+                return true;
+            }
+
+            if self.pointer_x >= window.x
+                && self.pointer_x < window.x + window.width
+                && self.pointer_y >= window.y
+                && self.pointer_y < window.y + window.height
+            {
+                self.terminal_focused = false;
+                self.file_manager_focused = true;
+                return true;
+            }
+        }
+
         if self.launcher_open {
             let settings_selected = (24..238).contains(&self.pointer_x)
                 && (124..174).contains(&self.pointer_y);
@@ -290,6 +378,8 @@ impl WindowManager {
                 && (174..220).contains(&self.pointer_y);
             let task_manager_selected = (24..238).contains(&self.pointer_x)
                 && (220..266).contains(&self.pointer_y);
+            let file_manager_selected = (24..238).contains(&self.pointer_x)
+                && (266..312).contains(&self.pointer_y);
             self.launcher_open = false;
             if settings_selected {
                 self.open_settings();
@@ -304,6 +394,8 @@ impl WindowManager {
                     width,
                     height,
                 });
+            } else if file_manager_selected {
+                self.open_file_manager();
             }
             return true;
         }
@@ -321,6 +413,7 @@ impl WindowManager {
             height,
         });
         self.terminal_focused = false;
+        self.file_manager_focused = false;
     }
 
     fn open_terminal(&mut self) {
@@ -333,6 +426,20 @@ impl WindowManager {
             height,
         });
         self.terminal_focused = true;
+        self.file_manager_focused = false;
+    }
+
+    fn open_file_manager(&mut self) {
+        let width = self.screen_width.saturating_sub(48).min(720);
+        let height = self.screen_height.saturating_sub(80).min(500);
+        self.file_manager_window = Some(WindowRect {
+            x: self.screen_width.saturating_sub(width) / 2,
+            y: 58 + self.screen_height.saturating_sub(58 + height) / 2,
+            width,
+            height,
+        });
+        self.terminal_focused = false;
+        self.file_manager_focused = true;
     }
 
     pub fn launch_task_manager(&mut self, screen_width: u32, screen_height: u32) {

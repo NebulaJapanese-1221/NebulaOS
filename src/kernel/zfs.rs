@@ -16,11 +16,14 @@
 
 pub trait BlockDevice {
     fn read_blocks(&mut self, lba: u64, count: u32, buffer: *mut u8) -> Result<(), ZfsError>;
+    fn write_blocks(&mut self, lba: u64, count: u32, buffer: *const u8) -> Result<(), ZfsError>;
     fn block_size(&self) -> u32;
 }
 
 use core::mem::{size_of, transmute};
 use core::ptr;
+use alloc::vec::Vec;
+use alloc::string::String;
 
 const VDEV_LABEL_SIZE: usize = 256 * 1024;
 const VDEV_LABEL_OFFSET: u64 = 0;
@@ -199,11 +202,6 @@ pub struct ZfsFilesystem {
     pub block_size: u64,
     pub root_dnode: DnodePhys,
     pub device: *mut dyn BlockDevice,
-}
-
-pub trait BlockDevice {
-    fn read_blocks(&mut self, lba: u64, count: u32, buffer: *mut u8) -> Result<(), ZfsError>;
-    fn block_size(&self) -> u32;
 }
 
 impl ZfsFilesystem {
@@ -389,6 +387,143 @@ impl ZfsFilesystem {
         }
 
         Ok(result)
+    }
+
+    pub fn write_file(&mut self, path: &str, data: &[u8]) -> Result<(), ZfsError> {
+        let objset = self.read_objset()?;
+        let dnode = self.lookup_path(&objset, path)?;
+        self.write_dnode_data(&dnode, data)
+    }
+
+    fn write_dnode_data(&mut self, dnode: &DnodePhys, data: &[u8]) -> Result<(), ZfsError> {
+        if dnode.dn_nlevels == 0 {
+            return Err(ZfsError::NotImplemented);
+        }
+
+        let mut offset = 0;
+        for bp in &dnode.dn_blkptr[..dnode.dn_nblkptr as usize] {
+            let lba = bp.dva[0].offset / self.block_size;
+            let size = Self::bp_get_lsize(bp);
+            let sector_count = ((size + self.block_size - 1) / self.block_size) as u32;
+
+            let to_write = core::cmp::min(data.len() - offset, size as usize);
+            if to_write == 0 {
+                break;
+            }
+
+            let mut buf = vec![0u8; sector_count as usize * self.block_size as usize];
+            buf[..to_write].copy_from_slice(&data[offset..offset + to_write]);
+            (*self.device).write_blocks(lba, sector_count, buf.as_ptr())?;
+            offset += to_write;
+        }
+
+        if offset < data.len() {
+            return Err(ZfsError::NoSpace);
+        }
+
+        Ok(())
+    }
+
+    pub fn create_file(&mut self, path: &str) -> Result<(), ZfsError> {
+        let _objset = self.read_objset()?;
+        let parent_path = self.parent_path(path);
+        let name = self.file_name(path).ok_or(ZfsError::NotFound)?;
+        let parent_dnode = self.lookup_path(&self.read_objset()?, &parent_path)?;
+        
+        if parent_dnode.dn_type != DMU_OBJECT_TYPE_DIRECTORY {
+            return Err(ZfsError::NotADirectory);
+        }
+
+        self.create_dir_entry(&parent_dnode, name, DMU_OBJECT_TYPE_FILE)
+    }
+
+    pub fn mkdir(&mut self, path: &str) -> Result<(), ZfsError> {
+        let _objset = self.read_objset()?;
+        let parent_path = self.parent_path(path);
+        let name = self.file_name(path).ok_or(ZfsError::NotFound)?;
+        let parent_dnode = self.lookup_path(&self.read_objset()?, &parent_path)?;
+        
+        if parent_dnode.dn_type != DMU_OBJECT_TYPE_DIRECTORY {
+            return Err(ZfsError::NotADirectory);
+        }
+
+        self.create_dir_entry(&parent_dnode, name, DMU_OBJECT_TYPE_DIRECTORY)
+    }
+
+    pub fn remove(&mut self, path: &str) -> Result<(), ZfsError> {
+        let _objset = self.read_objset()?;
+        let parent_path = self.parent_path(path);
+        let name = self.file_name(path).ok_or(ZfsError::NotFound)?;
+        let parent_dnode = self.lookup_path(&self.read_objset()?, &parent_path)?;
+        
+        if parent_dnode.dn_type != DMU_OBJECT_TYPE_DIRECTORY {
+            return Err(ZfsError::NotADirectory);
+        }
+
+        self.remove_dir_entry(&parent_dnode, name)
+    }
+
+    fn parent_path(&self, path: &str) -> String {
+        let trimmed = path.trim_end_matches('/');
+        if let Some(pos) = trimmed.rfind('/') {
+            if pos == 0 {
+                String::from("/")
+            } else {
+                trimmed[..pos].to_string()
+            }
+        } else {
+            String::from("/")
+        }
+    }
+
+    fn file_name(&self, path: &str) -> Option<&str> {
+        let trimmed = path.trim_end_matches('/');
+        trimmed.split('/').last().filter(|s| !s.is_empty())
+    }
+
+    fn create_dir_entry(&mut self, parent_dnode: &DnodePhys, name: &str, file_type: u64) -> Result<(), ZfsError> {
+        let contents_blkptr = &parent_dnode.dn_blkptr[0];
+        let mut contents_dnode = Self::read_dnode(self.device, self.block_size, contents_blkptr)?;
+
+        if contents_dnode.dn_type != DMU_OBJECT_TYPE_DIR_CONTENTS {
+            return Err(ZfsError::NotADirContents);
+        }
+
+        let new_inode = self.allocate_dnode(file_type)?;
+        self.add_zap_entry(&mut contents_dnode, name, new_inode)?;
+        self.write_dnode(&contents_dnode)?;
+
+        Ok(())
+    }
+
+    fn remove_dir_entry(&mut self, parent_dnode: &DnodePhys, name: &str) -> Result<(), ZfsError> {
+        let contents_blkptr = &parent_dnode.dn_blkptr[0];
+        let mut contents_dnode = Self::read_dnode(self.device, self.block_size, contents_blkptr)?;
+
+        if contents_dnode.dn_type != DMU_OBJECT_TYPE_DIR_CONTENTS {
+            return Err(ZfsError::NotADirContents);
+        }
+
+        self.remove_zap_entry(&mut contents_dnode, name)?;
+        self.write_dnode(&contents_dnode)?;
+
+        Ok(())
+    }
+
+    fn allocate_dnode(&mut self, file_type: u64) -> Result<u64, ZfsError> {
+        Err(ZfsError::NotImplemented)
+    }
+
+    fn add_zap_entry(&mut self, _dnode: &mut DnodePhys, _name: &str, _inode: u64) -> Result<(), ZfsError> {
+        Err(ZfsError::NotImplemented)
+    }
+
+    fn remove_zap_entry(&mut self, _dnode: &mut DnodePhys, _name: &str) -> Result<(), ZfsError> {
+        Err(ZfsError::NotImplemented)
+    }
+
+    fn write_dnode(&mut self, _dnode: &DnodePhys) -> Result<(), ZfsError> {
+        Err(ZfsError::NotImplemented)
     }
 }
 

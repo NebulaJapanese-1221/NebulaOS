@@ -19,6 +19,7 @@ pub mod window_manager;
 use crate::kernel::framebuffer::{Color, FramebufferWriter};
 use crate::userspace::apps::settings::SettingsApp;
 use crate::userspace::apps::terminal::TerminalApp;
+use crate::userspace::apps::file_manager::FileManagerApp;
 use self::window_manager::{WindowManager, WindowRect};
 
 pub fn render(
@@ -26,6 +27,7 @@ pub fn render(
     manager: &WindowManager,
     settings: &SettingsApp,
     terminal: &TerminalApp,
+    file_manager: &FileManagerApp,
 ) {
     let high_contrast = settings.high_contrast();
     draw_background(surface, high_contrast);
@@ -42,6 +44,10 @@ pub fn render(
     if let Some(window) = manager.terminal_window() {
         draw_window_frame(surface, window, settings.accent(), b"TERMINAL");
         terminal.render(surface, window);
+    }
+    if let Some(window) = manager.file_manager_window() {
+        draw_window_frame(surface, window, settings.accent(), b"FILE MANAGER");
+        file_manager.render(surface, window);
     }
 
     let (pointer_x, pointer_y) = manager.pointer();
@@ -372,7 +378,7 @@ fn draw_identity(surface: &mut FramebufferWriter, accent: Color, high_contrast: 
 
 fn draw_launcher(surface: &mut FramebufferWriter, accent: Color, high_contrast: bool) {
     let width = 270;
-    let height = 260;
+    let height = 310;
     surface.fill_rect(13, 57, width + 2, height + 2, Color::rgb(7, 16, 20));
     let panel = if high_contrast { Color::rgb(0, 0, 0) } else { Color::rgb(24, 39, 45) };
     surface.fill_rect(12, 55, width, height, panel);
@@ -395,15 +401,22 @@ fn draw_launcher(surface: &mut FramebufferWriter, accent: Color, high_contrast: 
     text(surface, 70, 189, 1, b"TERMINAL", Color::rgb(240, 244, 233));
     text(surface, 70, 203, 1, b"RUN BUILT-IN COMMANDS", Color::rgb(147, 174, 169));
 
-    surface.fill_rect(28, 229, width - 32, 1, Color::rgb(54, 75, 77));
-    text(surface, 30, 240, 1, b"ESC  CLOSE MENU", Color::rgb(147, 174, 169));
+    surface.fill_rect(24, 224, 244, 42, Color::rgb(38, 58, 61));
+    surface.fill_rect(24, 224, 3, 42, Color::rgb(245, 184, 45));
+    surface.fill_rect(39, 236, 18, 18, Color::rgb(245, 184, 45));
+    surface.fill_rect(43, 240, 10, 10, Color::rgb(24, 39, 45));
+    text(surface, 70, 237, 1, b"FILE MANAGER", Color::rgb(240, 244, 233));
+    text(surface, 70, 251, 1, b"BROWSE FILESYSTEM", Color::rgb(147, 174, 169));
 
-    surface.fill_rect(28, 256, width - 32, 42, Color::rgb(38, 58, 61));
-    surface.fill_rect(28, 256, 3, 42, Color::rgb(245, 184, 45));
-    surface.fill_rect(43, 268, 18, 18, Color::rgb(245, 184, 45));
-    surface.fill_rect(47, 272, 10, 10, Color::rgb(24, 39, 45));
-    text(surface, 70, 269, 1, b"TASK MANAGER", Color::rgb(240, 244, 233));
-    text(surface, 70, 283, 1, b"MANAGE YOUR TASKS", Color::rgb(147, 174, 169));
+    surface.fill_rect(28, 277, width - 32, 1, Color::rgb(54, 75, 77));
+    text(surface, 30, 288, 1, b"ESC  CLOSE MENU", Color::rgb(147, 174, 169));
+
+    surface.fill_rect(28, 304, width - 32, 42, Color::rgb(38, 58, 61));
+    surface.fill_rect(28, 304, 3, 42, Color::rgb(245, 184, 45));
+    surface.fill_rect(43, 316, 18, 18, Color::rgb(245, 184, 45));
+    surface.fill_rect(47, 320, 10, 10, Color::rgb(24, 39, 45));
+    text(surface, 70, 317, 1, b"TASK MANAGER", Color::rgb(240, 244, 233));
+    text(surface, 70, 331, 1, b"MANAGE YOUR TASKS", Color::rgb(147, 174, 169));
 }
 
 fn draw_pointer(surface: &mut FramebufferWriter, x: u32, y: u32) {

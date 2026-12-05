@@ -17,3 +17,4 @@
 pub mod settings;
 pub mod terminal;
 pub mod task_manager;
+pub mod file_manager;

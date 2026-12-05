@@ -44,6 +44,7 @@ use kernel::zfs;
 use userspace::apps::settings::SettingsApp;
 use userspace::apps::terminal::TerminalApp;
 use userspace::apps::task_manager::TaskManagerApp;
+use userspace::apps::file_manager::FileManagerApp;
 use userspace::process::{self, ProcessTable, USER_ADDRESS_END, USER_ADDRESS_START};
 use userspace::desktop::window_manager::WindowManager;
 use drivers::keyboard::Keyboard;
@@ -337,6 +338,7 @@ pub extern "C" fn kernel_main(boot_magic: u32, boot_info_ptr: *const u8) -> ! {
     let mut settings = SettingsApp::new();
     let mut terminal = TerminalApp::new();
     let mut task_manager = TaskManagerApp::new();
+    let mut file_manager = FileManagerApp::new();
     if let Some(screen) = display.as_mut() {
         userspace::desktop::render_boot_screen(screen, 0);
         serial_write(b"Boot screen displayed\r\n");
@@ -381,7 +383,7 @@ pub extern "C" fn kernel_main(boot_magic: u32, boot_info_ptr: *const u8) -> ! {
     kernel::interrupts::wait_ticks(15);
 
     if let Some(screen) = display.as_mut() {
-        userspace::desktop::render(screen, &window_manager, &settings, &terminal);
+        userspace::desktop::render(screen, &window_manager, &settings, &terminal, &file_manager);
         screen.present();
         serial_write(b"Desktop loaded\r\n");
     }
@@ -396,9 +398,12 @@ pub extern "C" fn kernel_main(boot_magic: u32, boot_info_ptr: *const u8) -> ! {
             if let Some(event) = keyboard.poll_event() {
                 if event.pressed && !event.extended {
                     if let Some(byte) = event.ascii {
-                        if window_manager.handle_key(byte, &mut terminal) {
+                        let mut redraw = false;
+                        redraw |= window_manager.handle_key(byte, &mut terminal);
+                        redraw |= window_manager.handle_file_manager_key(byte, &mut file_manager);
+                        if redraw {
                             if let Some(screen) = display.as_mut() {
-                                userspace::desktop::render(screen, &window_manager, &settings, &terminal);
+                                userspace::desktop::render(screen, &window_manager, &settings, &terminal, &file_manager);
                                 screen.present();
                             }
                         } else {
@@ -407,7 +412,7 @@ pub extern "C" fn kernel_main(boot_magic: u32, boot_info_ptr: *const u8) -> ! {
                     } else if event.scancode == 0x01 {
                         if window_manager.handle_escape() {
                             if let Some(screen) = display.as_mut() {
-                                userspace::desktop::render(screen, &window_manager, &settings, &terminal);
+                                userspace::desktop::render(screen, &window_manager, &settings, &terminal, &file_manager);
                                 screen.present();
                             }
                         }
@@ -417,21 +422,25 @@ pub extern "C" fn kernel_main(boot_magic: u32, boot_info_ptr: *const u8) -> ! {
         }
         if let Some(mouse) = mouse.as_mut() {
             if let Some(event) = mouse.poll_event() {
-                let redraw = window_manager.handle_mouse(
+                let mut redraw = false;
+                redraw |= window_manager.handle_mouse(
                     event.delta_x,
                     event.delta_y,
                     event.buttons,
                     event.scroll_delta,
                     &mut settings,
                 );
+                redraw |= window_manager.handle_file_manager_mouse(&mut file_manager, event.buttons);
+                redraw |= window_manager.handle_file_manager_scroll(&mut file_manager, event.scroll_delta);
                 if redraw {
                     if let Some(screen) = display.as_mut() {
-                        userspace::desktop::render(screen, &window_manager, &settings, &terminal);
+                        userspace::desktop::render(screen, &window_manager, &settings, &terminal, &file_manager);
                         screen.present();
                     }
                 }
             }
         }
+        file_manager.tick();
         unsafe { asm!("hlt", options(nomem, nostack)); }
     }
 }
@@ -444,6 +453,11 @@ struct AhciBlockDevice<'a> {
 impl zfs::BlockDevice for AhciBlockDevice<'_> {
     fn read_blocks(&mut self, lba: u64, count: u32, buffer: *mut u8) -> Result<(), zfs::ZfsError> {
         self.controller.read_sectors(self.port, lba, count, buffer)
+            .map_err(|_| zfs::ZfsError::IoError)
+    }
+
+    fn write_blocks(&mut self, lba: u64, count: u32, buffer: *const u8) -> Result<(), zfs::ZfsError> {
+        self.controller.write_sectors(self.port, lba, count, buffer)
             .map_err(|_| zfs::ZfsError::IoError)
     }
 
