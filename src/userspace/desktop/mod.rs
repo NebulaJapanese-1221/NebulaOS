@@ -106,15 +106,15 @@ pub fn render_task_manager(
                     surface.fill_rect(status_x, task_y + 8, 6, 6, Color::rgb(105, 218, 185));
                 }
                 TaskStatus::Completed => {
-                    surface.fill_circle(status_x + 3, task_y + 9, 4, Color::rgb(215, 218, 207));
+                    surface.fill_rect(status_x, task_y + 8, 6, 6, Color::rgb(215, 218, 207));
                 }
             }
 
             // Status labels
             let status_label = match task.status {
-                TaskStatus::Pending => b"PENDING",
-                TaskStatus::Active => b"ACTIVE",
-                TaskStatus::Completed => b"DONE",
+                TaskStatus::Pending => b"PENDING ",
+                TaskStatus::Active => b"ACTIVE  ",
+                TaskStatus::Completed => b"DONE    ",
             };
             draw_text(surface, 130, task_y + 9, 1, status_label, Color::rgb(250, 252, 249));
         }
@@ -136,7 +136,7 @@ fn draw_task_text(surface: &mut FramebufferWriter, x: u32, y: u32, text: &[u8], 
     }
 }
 
-fn draw_text(surface: &mut FramebufferWriter, mut x: u32, y: u32, scale: u32, bytes: &[u8], color: Color) {
+pub fn draw_text(surface: &mut FramebufferWriter, mut x: u32, y: u32, scale: u32, bytes: &[u8], color: Color) {
     for byte in bytes {
         let rows = glyph(*byte);
         for (row_index, bits) in rows.iter().enumerate() {
@@ -194,15 +194,16 @@ fn glyph(byte: u8) -> [u8; 7] {
 }
 
 fn draw_circle(surface: &mut FramebufferWriter, x: u32, y: u32, radius: u32, color: Color) {
-    for dy in -radius as i32..=radius as i32 {
-        let dy = dy as u32;
-        let x1 = x + (radius - dy) as u32;
-        let x2 = x + radius * 2 - (radius - dy) as u32;
-        for dx in -(radius - dy) as i32..=(radius - dy) as i32 {
+    let radius_i = radius as i32;
+    for dy in -radius_i..=radius_i {
+        let dy_u = dy as u32;
+        let x1 = x + (radius_i - dy).abs() as u32;
+        let x2 = x + (radius_i * 2 - (radius_i - dy).abs()) as u32;
+        for dx in -(radius_i - dy.abs())..=(radius_i - dy.abs()) {
             let dx = dx.abs() as u32;
-            surface.fill_rect(x1, y + dy, 4, 1, color);
+            surface.fill_rect(x1, y + dy_u, 4, 1, color);
             if x1 != x2 {
-                surface.fill_rect(x2, y + dy, 4, 1, color);
+                surface.fill_rect(x2, y + dy_u, 4, 1, color);
             }
         }
     }
@@ -436,26 +437,6 @@ fn draw_pointer(surface: &mut FramebufferWriter, x: u32, y: u32) {
         surface.fill_rect(stem_x + 1, y + row, 3, 1, fill);
     }
     surface.line((x + 2) as i32, (y + 3) as i32, (x + 5) as i32, (y + 7) as i32, Color::rgb(105, 218, 185));
-}
-
-pub fn draw_text(surface: &mut FramebufferWriter, mut x: u32, y: u32, scale: u32, bytes: &[u8], color: Color) {
-    for byte in bytes {
-        let rows = glyph(*byte);
-        for (row_index, bits) in rows.iter().enumerate() {
-            for column in 0..5 {
-                if bits & (1 << (4 - column)) != 0 {
-                    surface.fill_rect(
-                        x + column * scale,
-                        y + row_index as u32 * scale,
-                        scale,
-                        scale,
-                        color,
-                    );
-                }
-            }
-        }
-        x += 6 * scale;
-    }
 }
 
 fn text(surface: &mut FramebufferWriter, x: u32, y: u32, scale: u32, bytes: &[u8], color: Color) {

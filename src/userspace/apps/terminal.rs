@@ -163,8 +163,12 @@ impl TerminalApp {
     }
 
     fn cmd_pwd(&mut self) {
-        let cwd = core::str::from_utf8(&self.cwd[..self.cwd_len]).unwrap_or("/");
-        self.push_line(cwd.as_bytes());
+        let cwd_str = core::str::from_utf8(&self.cwd[..self.cwd_len]).unwrap_or("/");
+        let cwd_bytes = cwd_str.as_bytes();
+        let mut buf = [0u8; LINE_CAPACITY];
+        let len = cwd_bytes.len().min(LINE_CAPACITY);
+        buf[..len].copy_from_slice(&cwd_bytes[..len]);
+        self.push_line(&buf[..len]);
     }
 
     fn resolve_path(&self, path: &[u8]) -> [u8; 256] {
@@ -442,9 +446,9 @@ impl TerminalApp {
         }
 
         let name = core::str::from_utf8(args[0]).unwrap_or("");
-        let cwd_str = core::str::from_utf8(&self.cwd[..self.cwd_len]).unwrap_or("/");
+        let cwd_str = core::str::from_utf8(&self.cwd[..self.cwd_len]).unwrap_or("/").to_string();
         
-        self.find_recursive(cwd_str, name, 0);
+        self.find_recursive(&cwd_str, name, 0);
     }
 
     fn find_recursive(&mut self, path: &str, name: &str, depth: usize) {

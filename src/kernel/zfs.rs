@@ -23,7 +23,7 @@ pub trait BlockDevice {
 use core::mem::{size_of, transmute};
 use core::ptr;
 use alloc::vec::Vec;
-use alloc::string::String;
+use alloc::string::{String, ToString};
 
 const VDEV_LABEL_SIZE: usize = 256 * 1024;
 const VDEV_LABEL_OFFSET: u64 = 0;
@@ -87,7 +87,7 @@ const BP_GET_CRYPT: u64 = 0x1 << 29;
 const BP_GET_GANG: u64 = 0x1 << 30;
 const BP_GET_HOLE: u64 = 0x1 << 31;
 
-const BP_GET_BYTEORDER: u64 = 0x1ULL << 32;
+const BP_GET_BYTEORDER: u64 = 1u64 << 32;
 const BP_GET_ASIZE_SHIFT: u64 = 33;
 
 #[repr(C, packed)]
@@ -425,10 +425,10 @@ impl ZfsFilesystem {
     }
 
     pub fn create_file(&mut self, path: &str) -> Result<(), ZfsError> {
-        let _objset = self.read_objset()?;
+        let objset = self.read_objset()?;
         let parent_path = self.parent_path(path);
         let name = self.file_name(path).ok_or(ZfsError::NotFound)?;
-        let parent_dnode = self.lookup_path(&self.read_objset()?, &parent_path)?;
+        let parent_dnode = self.lookup_path(&objset, &parent_path)?;
         
         if parent_dnode.dn_type != DMU_OBJECT_TYPE_DIRECTORY {
             return Err(ZfsError::NotADirectory);
@@ -438,10 +438,10 @@ impl ZfsFilesystem {
     }
 
     pub fn mkdir(&mut self, path: &str) -> Result<(), ZfsError> {
-        let _objset = self.read_objset()?;
+        let objset = self.read_objset()?;
         let parent_path = self.parent_path(path);
         let name = self.file_name(path).ok_or(ZfsError::NotFound)?;
-        let parent_dnode = self.lookup_path(&self.read_objset()?, &parent_path)?;
+        let parent_dnode = self.lookup_path(&objset, &parent_path)?;
         
         if parent_dnode.dn_type != DMU_OBJECT_TYPE_DIRECTORY {
             return Err(ZfsError::NotADirectory);
@@ -451,10 +451,10 @@ impl ZfsFilesystem {
     }
 
     pub fn remove(&mut self, path: &str) -> Result<(), ZfsError> {
-        let _objset = self.read_objset()?;
+        let objset = self.read_objset()?;
         let parent_path = self.parent_path(path);
         let name = self.file_name(path).ok_or(ZfsError::NotFound)?;
-        let parent_dnode = self.lookup_path(&self.read_objset()?, &parent_path)?;
+        let parent_dnode = self.lookup_path(&objset, &parent_path)?;
         
         if parent_dnode.dn_type != DMU_OBJECT_TYPE_DIRECTORY {
             return Err(ZfsError::NotADirectory);
@@ -476,7 +476,7 @@ impl ZfsFilesystem {
         }
     }
 
-    fn file_name(&self, path: &str) -> Option<&str> {
+    fn file_name<'a>(&self, path: &'a str) -> Option<&'a str> {
         let trimmed = path.trim_end_matches('/');
         trimmed.split('/').last().filter(|s| !s.is_empty())
     }
@@ -611,6 +611,8 @@ pub enum ZfsError {
     InvalidBlockPtr,
     UnsupportedCompression,
     UnsupportedChecksum,
+    NotImplemented,
+    NoSpace,
 }
 
 impl core::fmt::Debug for ZfsFilesystem {

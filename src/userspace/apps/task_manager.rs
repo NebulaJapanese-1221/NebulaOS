@@ -15,6 +15,7 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 use crate::kernel::framebuffer::{Color, FramebufferWriter};
+use alloc::string::ToString;
 
 pub struct TaskManagerApp {
     tasks: Vec<Task>,
@@ -29,6 +30,7 @@ struct Task {
     status: TaskStatus,
 }
 
+#[derive(Clone)]
 enum TaskStatus {
     Pending,
     Active,

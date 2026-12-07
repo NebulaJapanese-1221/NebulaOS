@@ -54,8 +54,9 @@ impl core::fmt::Display for VfsError {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum FileType {
+    #[default]
     Regular,
     Directory,
     Symlink,
@@ -89,22 +90,22 @@ pub enum SeekFrom {
 
 pub trait FileSystem: Send + Sync {
     fn name(&self) -> &str;
-    fn mount(&mut self, device: *mut dyn BlockDevice, options: &str) -> Result<(), VfsError>;
+    fn mount(&mut self, device: Option<*mut dyn BlockDevice>, options: &str) -> Result<(), VfsError>;
     fn unmount(&mut self) -> Result<(), VfsError>;
     fn root_inode(&self) -> u64;
-    fn lookup(&mut self, parent: u64, name: &str) -> Result<u64, VfsError>;
+    fn lookup(&self, parent: u64, name: &str) -> Result<u64, VfsError>;
     fn create(&mut self, parent: u64, name: &str, file_type: FileType, mode: u32) -> Result<u64, VfsError>;
     fn remove(&mut self, parent: u64, name: &str) -> Result<(), VfsError>;
     fn rename(&mut self, old_parent: u64, old_name: &str, new_parent: u64, new_name: &str) -> Result<(), VfsError>;
-    fn stat(&mut self, inode: u64) -> Result<FileStat, VfsError>;
-    fn read(&mut self, inode: u64, offset: u64, buf: &mut [u8]) -> Result<usize, VfsError>;
+    fn stat(&self, inode: u64) -> Result<FileStat, VfsError>;
+    fn read(&self, inode: u64, offset: u64, buf: &mut [u8]) -> Result<usize, VfsError>;
     fn write(&mut self, inode: u64, offset: u64, buf: &[u8]) -> Result<usize, VfsError>;
     fn truncate(&mut self, inode: u64, size: u64) -> Result<(), VfsError>;
-    fn readdir(&mut self, inode: u64, offset: u64, entries: &mut Vec<DirEntry>) -> Result<usize, VfsError>;
+    fn readdir(&self, inode: u64, offset: u64, entries: &mut Vec<DirEntry>) -> Result<usize, VfsError>;
     fn mkdir(&mut self, parent: u64, name: &str, mode: u32) -> Result<u64, VfsError>;
     fn rmdir(&mut self, parent: u64, name: &str) -> Result<(), VfsError>;
     fn symlink(&mut self, parent: u64, name: &str, target: &str) -> Result<u64, VfsError>;
-    fn readlink(&mut self, inode: u64) -> Result<String, VfsError>;
+    fn readlink(&self, inode: u64) -> Result<String, VfsError>;
     fn sync(&mut self) -> Result<(), VfsError>;
 }
 
@@ -132,11 +133,11 @@ impl DirEntry {
 pub struct VfsMount {
     fs: Box<dyn FileSystem>,
     mount_point: String,
-    device: *mut dyn BlockDevice,
+    device: Option<*mut dyn BlockDevice>,
 }
 
 impl VfsMount {
-    pub fn new(fs: Box<dyn FileSystem>, mount_point: String, device: *mut dyn BlockDevice) -> Self {
+    pub fn new(fs: Box<dyn FileSystem>, mount_point: String, device: Option<*mut dyn BlockDevice>) -> Self {
         Self { fs, mount_point, device }
     }
 
@@ -176,13 +177,13 @@ impl Vfs {
         }
     }
 
-    pub fn mount(&mut self, mount_point: &str, fs: Box<dyn FileSystem>, device: *mut dyn BlockDevice, options: &str) -> Result<(), VfsError> {
+    pub fn mount(&mut self, mount_point: &str, fs: Box<dyn FileSystem>, device: Option<*mut dyn BlockDevice>, options: &str) -> Result<(), VfsError> {
         let mp = normalize_path(mount_point);
         if self.mounts.contains_key(&mp) {
             return Err(VfsError::AlreadyExists);
         }
         let mut mount = VfsMount::new(fs, mp.clone(), device);
-        mount.fs_mut().mount(device, options)?;
+        mount.fs_mut().mount(device.unwrap_or(core::ptr::null_mut()), options)?;
         self.mounts.insert(mp, mount);
         Ok(())
     }
@@ -404,8 +405,8 @@ impl VfsFile {
         Ok(n)
     }
 
-    pub fn seek(&mut self, pos: SeekFrom) -> Result<u64, VfsError> {
-        let (_, mount) = Vfs::new().find_mount(&self.mount_point).ok_or(VfsError::NotFound)?;
+    pub fn seek(&mut self, pos: SeekFrom, vfs: &Vfs) -> Result<u64, VfsError> {
+        let (_, mount) = vfs.find_mount(&self.mount_point).ok_or(VfsError::NotFound)?;
         let stat = mount.fs().stat(self.inode)?;
         self.offset = match pos {
             SeekFrom::Start(pos) => pos,
@@ -580,7 +581,7 @@ impl FileSystem for RamFs {
         "ramfs"
     }
 
-    fn mount(&mut self, _device: *mut dyn BlockDevice, _options: &str) -> Result<(), VfsError> {
+    fn mount(&mut self, _device: Option<*mut dyn BlockDevice>, _options: &str) -> Result<(), VfsError> {
         Ok(())
     }
 
@@ -592,7 +593,7 @@ impl FileSystem for RamFs {
         self.root_inode
     }
 
-    fn lookup(&mut self, parent: u64, name: &str) -> Result<u64, VfsError> {
+    fn lookup(&self, parent: u64, name: &str) -> Result<u64, VfsError> {
         let parent_inode = self.get_inode(parent).ok_or(VfsError::NotFound)?;
         if parent_inode.file_type != FileType::Directory {
             return Err(VfsError::NotADirectory);
@@ -641,7 +642,7 @@ impl FileSystem for RamFs {
         Ok(())
     }
 
-    fn stat(&mut self, inode: u64) -> Result<FileStat, VfsError> {
+    fn stat(&self, inode: u64) -> Result<FileStat, VfsError> {
         let node = self.get_inode(inode).ok_or(VfsError::NotFound)?;
         Ok(FileStat {
             inode: node.inode,
@@ -658,7 +659,7 @@ impl FileSystem for RamFs {
         })
     }
 
-    fn read(&mut self, inode: u64, offset: u64, buf: &mut [u8]) -> Result<usize, VfsError> {
+    fn read(&self, inode: u64, offset: u64, buf: &mut [u8]) -> Result<usize, VfsError> {
         let node = self.get_inode(inode).ok_or(VfsError::NotFound)?;
         if node.file_type != FileType::Regular && node.file_type != FileType::Symlink {
             return Err(VfsError::InvalidPath);
@@ -697,7 +698,7 @@ impl FileSystem for RamFs {
         Ok(())
     }
 
-    fn readdir(&mut self, inode: u64, _offset: u64, entries: &mut Vec<DirEntry>) -> Result<usize, VfsError> {
+    fn readdir(&self, inode: u64, _offset: u64, entries: &mut Vec<DirEntry>) -> Result<usize, VfsError> {
         let node = self.get_inode(inode).ok_or(VfsError::NotFound)?;
         if node.file_type != FileType::Directory {
             return Err(VfsError::NotADirectory);
@@ -746,7 +747,7 @@ impl FileSystem for RamFs {
         Ok(inode)
     }
 
-    fn readlink(&mut self, inode: u64) -> Result<String, VfsError> {
+    fn readlink(&self, inode: u64) -> Result<String, VfsError> {
         let node = self.get_inode(inode).ok_or(VfsError::NotFound)?;
         if node.file_type != FileType::Symlink {
             return Err(VfsError::InvalidPath);
@@ -768,6 +769,6 @@ impl Default for RamFs {
 pub fn init_vfs() -> Vfs {
     let mut vfs = Vfs::new();
     let ramfs = Box::new(RamFs::new());
-    vfs.mount("/", ramfs, core::ptr::null_mut(), "").unwrap();
+    vfs.mount("/", ramfs, None, "").unwrap();
     vfs
 }

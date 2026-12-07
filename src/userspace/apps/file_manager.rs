@@ -194,10 +194,10 @@ impl FileManagerApp {
             }
 
             let icon = match entry.file_type {
-                FileType::Directory => b"[DIR]",
+                FileType::Directory => b"[DIR] ",
                 FileType::Regular => b"[FILE]",
                 FileType::Symlink => b"[LINK]",
-                _ => b"[?]",
+                _ => b"[?]   ",
             };
             let icon_color = match entry.file_type {
                 FileType::Directory => Color::rgb(105, 218, 185),
@@ -280,12 +280,13 @@ impl FileManagerApp {
         }
 
         if self.cwd_len > 1 {
-            self.entries[self.entry_count] = FileEntry {
-                name: *b"..",
-                name_len: 2,
-                file_type: FileType::Directory,
-                size: 0,
-            };
+            let mut entry = FileEntry::empty();
+            entry.name[0] = b'.';
+            entry.name[1] = b'.';
+            entry.name_len = 2;
+            entry.file_type = FileType::Directory;
+            entry.size = 0;
+            self.entries[self.entry_count] = entry;
             self.entry_count += 1;
         }
 
@@ -318,18 +319,25 @@ impl FileManagerApp {
             return;
         }
 
-        let entry = &self.entries[self.selected];
-        let name = core::str::from_utf8(&entry.name[..entry.name_len as usize]).unwrap_or("");
+        let name = {
+            let entry = &self.entries[self.selected];
+            core::str::from_utf8(&entry.name[..entry.name_len as usize]).unwrap_or("").to_string()
+        };
 
         if name == ".." {
             self.go_up();
             return;
         }
 
-        if entry.file_type == FileType::Directory {
-            self.cd(name);
-        } else if entry.file_type == FileType::Regular {
-            self.open_file(name);
+        let is_dir = {
+            let entry = &self.entries[self.selected];
+            entry.file_type == FileType::Directory
+        };
+
+        if is_dir {
+            self.cd(&name);
+        } else {
+            self.open_file(&name);
         }
     }
 

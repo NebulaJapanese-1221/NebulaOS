@@ -73,7 +73,9 @@ impl WindowManager {
             settings_window: None,
             terminal_window: None,
             task_manager_window: None,
+            file_manager_window: None,
             terminal_focused: false,
+            file_manager_focused: false,
             dragging: None,
         }
     }
