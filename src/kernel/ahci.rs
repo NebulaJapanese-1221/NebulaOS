@@ -353,7 +353,7 @@ impl AhciController {
         port.cmd |= CMD_FRE | CMD_ASP | CMD_ALPE | CMD_DLAE;
         port.cmd |= CMD_ST;
 
-        let ident = Self::identify_device(port_mmio)?;
+        let ident = Self::identify_device(port_mmio, cmd_list, cmd_tables)?;
         let sector_size = 512;
         let total_sectors = if ident.command_set_supported[1] & (1 << 10) != 0 {
             u64::from(ident.total_sectors_28)
@@ -373,15 +373,19 @@ impl AhciController {
         })
     }
 
-    unsafe fn identify_device(port_mmio: *mut HbaPort) -> Result<IdentifyData, AhciError> {
+    unsafe fn identify_device(
+        port_mmio: *mut HbaPort,
+        cmd_list: *mut HbaCmdHeader,
+        cmd_tables: *mut u8,
+    ) -> Result<IdentifyData, AhciError> {
         let port = &mut *port_mmio;
         let slot = Self::find_free_slot(port)?;
-        let cmd_header = &mut *port.cmd_list.add(slot);
-        let cmd_table = port.cmd_tables.add(slot as usize * CMD_TABLE_SIZE) as *mut HbaCmdTable;
+        let cmd_header = &mut *cmd_list.add(slot as usize);
+        let cmd_table = cmd_tables.add(slot as usize * CMD_TABLE_SIZE) as *mut HbaCmdTable;
 
         ptr::write_bytes(cmd_table, 0, CMD_TABLE_SIZE);
 
-        let fis = &mut (*cmd_table).cfis as *mut FisRegH2D;
+        let fis = (*cmd_table).cfis.as_mut_ptr() as *mut FisRegH2D;
         (*fis).fis_type = FIS_TYPE_REG_H2D;
         (*fis).pmport_c = 0x80;
         (*fis).command = CMD_IDENTIFY;
@@ -437,12 +441,12 @@ impl AhciController {
 
     pub fn read_sectors(&mut self, port_index: u8, lba: u64, count: u32, buffer: *mut u8) -> Result<(), AhciError> {
         let port = self.ports[port_index as usize].as_mut().ok_or(AhciError::PortNotInitialized)?;
-        Self::execute_command(port, lba, count, buffer, CMD_READ_DMA_EXT, true)
+        unsafe { Self::execute_command(port, lba, count, buffer, CMD_READ_DMA_EXT, true) }
     }
 
     pub fn write_sectors(&mut self, port_index: u8, lba: u64, count: u32, buffer: *const u8) -> Result<(), AhciError> {
         let port = self.ports[port_index as usize].as_mut().ok_or(AhciError::PortNotInitialized)?;
-        Self::execute_command(port, lba, count, buffer as *mut u8, CMD_WRITE_DMA_EXT, false)
+        unsafe { Self::execute_command(port, lba, count, buffer as *mut u8, CMD_WRITE_DMA_EXT, false) }
     }
 
     unsafe fn execute_command(
@@ -459,7 +463,7 @@ impl AhciController {
 
         ptr::write_bytes(cmd_table, 0, CMD_TABLE_SIZE);
 
-        let fis = &mut (*cmd_table).cfis as *mut FisRegH2D;
+        let fis = (*cmd_table).cfis.as_mut_ptr() as *mut FisRegH2D;
         (*fis).fis_type = FIS_TYPE_REG_H2D;
         (*fis).pmport_c = 0x80;
         (*fis).command = command;
@@ -505,21 +509,22 @@ impl AhciController {
     }
 
     pub fn port_info(&self, port_index: u8) -> Option<PortInfo> {
-        self.ports[port_index as usize].as_ref().map(|p| PortInfo {
-            port_index: p.port_index,
-            sector_size: p.sector_size,
-            total_sectors: p.total_sectors,
-            model: {
-                let model_bytes: [u8; 40] = core::array::from_fn(|i| {
-                    let word = p.ident.model_number[i / 2];
-                    if i % 2 == 0 {
-                        (word & 0xFF) as u8
-                    } else {
-                        (word >> 8) as u8
-                    }
-                });
-                alloc::str::from_utf8(&model_bytes).unwrap_or("Unknown")
-            },
+        self.ports[port_index as usize].as_ref().map(|p| {
+            let mut model_bytes = [0u8; 40];
+            for i in 0..40 {
+                let word = p.ident.model_number[i / 2];
+                model_bytes[i] = if i % 2 == 0 {
+                    (word & 0xFF) as u8
+                } else {
+                    (word >> 8) as u8
+                };
+            }
+            PortInfo {
+                port_index: p.port_index,
+                sector_size: p.sector_size,
+                total_sectors: p.total_sectors,
+                model: model_bytes,
+            }
         })
     }
 }
@@ -529,7 +534,7 @@ pub struct PortInfo {
     pub port_index: u8,
     pub sector_size: u32,
     pub total_sectors: u64,
-    pub model: &'static str,
+    pub model: [u8; 40],
 }
 
 #[derive(Clone, Copy, Debug)]

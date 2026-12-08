@@ -250,9 +250,9 @@ impl ZfsFilesystem {
         let sector_count = ((size + block_size - 1) / block_size) as u32;
 
         let mut buf = vec![0u8; sector_count as usize * block_size as usize];
-        (*device).read_blocks(lba, sector_count, buf.as_mut_ptr())?;
+        unsafe { (*device).read_blocks(lba, sector_count, buf.as_mut_ptr())? };
 
-        let dnode = ptr::read(buf.as_ptr() as *const DnodePhys);
+        let dnode = unsafe { ptr::read(buf.as_ptr() as *const DnodePhys) };
         Ok(dnode)
     }
 
@@ -359,7 +359,7 @@ impl ZfsFilesystem {
         let sector_count = ((size + self.block_size - 1) / self.block_size) as u32;
 
         let mut buf = vec![0u8; sector_count as usize * self.block_size as usize];
-        (*self.device).read_blocks(lba, sector_count, buf.as_mut_ptr())?;
+        unsafe { (*self.device).read_blocks(lba, sector_count, buf.as_mut_ptr())? };
 
         let leaf = unsafe { ptr::read(buf.as_ptr() as *const ZapLeaf) };
         Ok(Zap::Leaf(leaf))
@@ -383,7 +383,7 @@ impl ZfsFilesystem {
             let sector_count = ((size + self.block_size - 1) / self.block_size) as u32;
 
             let mut buf = vec![0u8; sector_count as usize * self.block_size as usize];
-            (*self.device).read_blocks(lba, sector_count, buf.as_mut_ptr())?;
+            unsafe { (*self.device).read_blocks(lba, sector_count, buf.as_mut_ptr())? };
             result.extend_from_slice(&buf[..size as usize]);
         }
 
@@ -414,7 +414,7 @@ impl ZfsFilesystem {
 
             let mut buf = vec![0u8; sector_count as usize * self.block_size as usize];
             buf[..to_write].copy_from_slice(&data[offset..offset + to_write]);
-            (*self.device).write_blocks(lba, sector_count, buf.as_ptr())?;
+            unsafe { (*self.device).write_blocks(lba, sector_count, buf.as_ptr())? };
             offset += to_write;
         }
 

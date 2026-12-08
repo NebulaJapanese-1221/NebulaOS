@@ -66,7 +66,7 @@ pub struct BootInfo<'a> {
     framebuffer: Option<FramebufferInfo>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub enum BootInfoError {
     NullPointer,
     InvalidSize,

@@ -153,7 +153,7 @@ impl VfsMount {
         &self.mount_point
     }
 
-    pub fn device(&self) -> *mut dyn BlockDevice {
+    pub fn device(&self) -> Option<*mut dyn BlockDevice> {
         self.device
     }
 }
@@ -183,7 +183,7 @@ impl Vfs {
             return Err(VfsError::AlreadyExists);
         }
         let mut mount = VfsMount::new(fs, mp.clone(), device);
-        mount.fs_mut().mount(device.unwrap_or(core::ptr::null_mut()), options)?;
+        mount.fs_mut().mount(device, options)?;
         self.mounts.insert(mp, mount);
         Ok(())
     }
@@ -245,7 +245,7 @@ impl Vfs {
     pub fn stat(&self, path: &str) -> Result<FileStat, VfsError> {
         let resolved = self.resolve_path(path)?;
         let (_, mount) = self.find_mount(&resolved).ok_or(VfsError::NotFound)?;
-        let inode = path_to_inode(mount, &resolved)?;
+        let inode = Self::path_to_inode(mount, &resolved)?;
         mount.fs().stat(inode)
     }
 
@@ -272,7 +272,7 @@ impl Vfs {
                 if stat.file_type != FileType::Directory {
                     return Err(VfsError::NotADirectory);
                 }
-                let entries = readdir_internal(mount, current, 0)?;
+                let entries = Self::readdir_internal(mount, current, 0)?;
                 let parent = entries.iter().find(|e| e.name == "..").map(|e| e.inode).unwrap_or(mount.fs().root_inode());
                 current = parent;
                 continue;
@@ -291,7 +291,7 @@ impl Vfs {
     pub fn open(&self, path: &str, flags: u32) -> Result<VfsFile, VfsError> {
         let resolved = self.resolve_path(path)?;
         let (_, mount) = self.find_mount(&resolved).ok_or(VfsError::NotFound)?;
-        let inode = path_to_inode(mount, &resolved)?;
+        let inode = Self::path_to_inode(mount, &resolved)?;
         Ok(VfsFile {
             mount_point: resolved,
             inode,
@@ -305,7 +305,7 @@ impl Vfs {
         let (_, mount) = self.find_mount_mut(&resolved).ok_or(VfsError::NotFound)?;
         let parent_path = parent_path(&resolved);
         let name = file_name(&resolved).ok_or(VfsError::InvalidPath)?;
-        let parent = path_to_inode(mount, &parent_path)?;
+        let parent = Self::path_to_inode(mount, &parent_path)?;
         mount.fs_mut().create(parent, name, file_type, mode)
     }
 
@@ -314,7 +314,7 @@ impl Vfs {
         let (_, mount) = self.find_mount_mut(&resolved).ok_or(VfsError::NotFound)?;
         let parent_path = parent_path(&resolved);
         let name = file_name(&resolved).ok_or(VfsError::InvalidPath)?;
-        let parent = path_to_inode(mount, &parent_path)?;
+        let parent = Self::path_to_inode(mount, &parent_path)?;
         mount.fs_mut().mkdir(parent, name, mode)?;
         Ok(())
     }
@@ -324,32 +324,37 @@ impl Vfs {
         let (_, mount) = self.find_mount_mut(&resolved).ok_or(VfsError::NotFound)?;
         let parent_path = parent_path(&resolved);
         let name = file_name(&resolved).ok_or(VfsError::InvalidPath)?;
-        let parent = path_to_inode(mount, &parent_path)?;
+        let parent = Self::path_to_inode(mount, &parent_path)?;
         mount.fs_mut().remove(parent, name)
     }
 
     pub fn rename(&mut self, old_path: &str, new_path: &str) -> Result<(), VfsError> {
         let old_resolved = self.resolve_path(old_path)?;
         let new_resolved = self.resolve_path(new_path)?;
-        let (old_mp, old_mount) = self.find_mount_mut(&old_resolved).ok_or(VfsError::NotFound)?;
-        let (new_mp, new_mount) = self.find_mount_mut(&new_resolved).ok_or(VfsError::NotFound)?;
+        
+        // Check if both paths are on the same mount point before borrowing mutably
+        let (old_mp, _) = self.find_mount(&old_resolved).ok_or(VfsError::NotFound)?;
+        let (new_mp, _) = self.find_mount(&new_resolved).ok_or(VfsError::NotFound)?;
         if old_mp != new_mp {
             return Err(VfsError::InvalidPath);
         }
+        
+        // Now do the mutable borrow
+        let (_, mount) = self.find_mount_mut(&old_resolved).ok_or(VfsError::NotFound)?;
         let old_parent = parent_path(&old_resolved);
         let new_parent = parent_path(&new_resolved);
         let old_name = file_name(&old_resolved).ok_or(VfsError::InvalidPath)?;
         let new_name = file_name(&new_resolved).ok_or(VfsError::InvalidPath)?;
-        let old_parent_inode = path_to_inode(old_mount, &old_parent)?;
-        let new_parent_inode = path_to_inode(new_mount, &new_parent)?;
-        old_mount.fs_mut().rename(old_parent_inode, old_name, new_parent_inode, new_name)
+        let old_parent_inode = Self::path_to_inode(mount, &old_parent)?;
+        let new_parent_inode = Self::path_to_inode(mount, &new_parent)?;
+        mount.fs_mut().rename(old_parent_inode, old_name, new_parent_inode, new_name)
     }
 
     pub fn readdir(&self, path: &str) -> Result<Vec<DirEntry>, VfsError> {
         let resolved = self.resolve_path(path)?;
         let (_, mount) = self.find_mount(&resolved).ok_or(VfsError::NotFound)?;
-        let inode = path_to_inode(mount, &resolved)?;
-        readdir_internal(mount, inode, 0)
+        let inode = Self::path_to_inode(mount, &resolved)?;
+        Self::readdir_internal(mount, inode, 0)
     }
 
     pub fn symlink(&mut self, target: &str, link_path: &str) -> Result<(), VfsError> {
@@ -357,7 +362,7 @@ impl Vfs {
         let (_, mount) = self.find_mount_mut(&resolved).ok_or(VfsError::NotFound)?;
         let parent_path = parent_path(&resolved);
         let name = file_name(&resolved).ok_or(VfsError::InvalidPath)?;
-        let parent = path_to_inode(mount, &parent_path)?;
+        let parent = Self::path_to_inode(mount, &parent_path)?;
         mount.fs_mut().symlink(parent, name, target)?;
         Ok(())
     }
@@ -365,7 +370,7 @@ impl Vfs {
     pub fn readlink(&self, path: &str) -> Result<String, VfsError> {
         let resolved = self.resolve_path(path)?;
         let (_, mount) = self.find_mount(&resolved).ok_or(VfsError::NotFound)?;
-        let inode = path_to_inode(mount, &resolved)?;
+        let inode = Self::path_to_inode(mount, &resolved)?;
         mount.fs().readlink(inode)
     }
 
@@ -617,7 +622,7 @@ impl FileSystem for RamFs {
     }
 
     fn remove(&mut self, parent: u64, name: &str) -> Result<(), VfsError> {
-        let parent_inode = self.get_inode(parent).ok_or(VfsError::NotFound)?;
+        let parent_inode = self.get_inode_mut(parent).ok_or(VfsError::NotFound)?;
         if parent_inode.file_type != FileType::Directory {
             return Err(VfsError::NotADirectory);
         }
@@ -631,7 +636,7 @@ impl FileSystem for RamFs {
     }
 
     fn rename(&mut self, old_parent: u64, old_name: &str, new_parent: u64, new_name: &str) -> Result<(), VfsError> {
-        let old_parent_inode = self.get_inode(old_parent).ok_or(VfsError::NotFound)?;
+        let old_parent_inode = self.get_inode_mut(old_parent).ok_or(VfsError::NotFound)?;
         let inode = old_parent_inode.children.remove(old_name).ok_or(VfsError::NotFound)?;
         let mut child = self.inodes.remove(&inode).ok_or(VfsError::NotFound)?;
         child.name = new_name.to_string();
@@ -724,7 +729,7 @@ impl FileSystem for RamFs {
     }
 
     fn rmdir(&mut self, parent: u64, name: &str) -> Result<(), VfsError> {
-        let parent_inode = self.get_inode(parent).ok_or(VfsError::NotFound)?;
+        let parent_inode = self.get_inode_mut(parent).ok_or(VfsError::NotFound)?;
         if parent_inode.file_type != FileType::Directory {
             return Err(VfsError::NotADirectory);
         }

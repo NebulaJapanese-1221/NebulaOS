@@ -315,12 +315,12 @@ fn copy_page_tables(
         }
 
         let src_pdpt = (src_pdpt_entry & PAGE_TABLE_ADDRESS_MASK) as *const u64;
-        let mut dst_pdpt_entry = dst_pml4[pml4_index as usize];
+        let mut dst_pdpt_entry = unsafe { dst_pml4.add(pml4_index as usize).read() };
         let dst_pdpt = if dst_pdpt_entry & 1 == 0 {
             let frame = frames.allocate_frame().ok_or(())?;
             unsafe { core::ptr::write_bytes(frame as *mut u8, 0, PAGE_SIZE as usize); }
             dst_pdpt_entry = frame | PRESENT_WRITABLE | USER_ACCESSIBLE;
-            dst_pml4[pml4_index as usize] = dst_pdpt_entry;
+            unsafe { dst_pml4.add(pml4_index as usize).write(dst_pdpt_entry); }
             (dst_pdpt_entry & PAGE_TABLE_ADDRESS_MASK) as *mut u64
         } else {
             (dst_pdpt_entry & PAGE_TABLE_ADDRESS_MASK) as *mut u64
@@ -573,12 +573,12 @@ impl ProcessTable {
         Ok(())
     }
 
-    pub fn sigprocmask(&mut self, pid: u32, how: i32, set: Option<u64>, oldset: Option<&mut u64>) -> Result<(), ProcessError> {
+    pub fn sigprocmask(&mut self, pid: u32, how: i32, set: Option<u64>, oldset: Option<*mut u64>) -> Result<(), ProcessError> {
         let process = self.processes.iter_mut().find(|p| p.pid == pid && p.state != ProcessState::Empty)
             .ok_or(ProcessError::InvalidAddress)?;
 
         if let Some(old) = oldset {
-            *old = process.sigmask;
+            unsafe { *old = process.sigmask; }
         }
 
         if let Some(set) = set {
@@ -731,7 +731,7 @@ pub extern "C" fn kernel_syscall_dispatch(registers: *mut SyscallRegisters) {
                 unsafe { core::mem::zeroed() },
                 None,
             );
-            let vmm = unsafe { VirtualMemory::from_boot_tables() };
+            let mut vmm = unsafe { VirtualMemory::from_boot_tables() };
             let process_table = unsafe { &mut *(0xFFFF_8000_0000_1000 as *mut ProcessTable) };
             match process_table.mmap(pid, addr, len, prot, flags, fd, offset, frames, &mut vmm) {
                 Ok(result) => registers.rax = result,
@@ -748,7 +748,7 @@ pub extern "C" fn kernel_syscall_dispatch(registers: *mut SyscallRegisters) {
                 unsafe { core::mem::zeroed() },
                 None,
             );
-            let vmm = unsafe { VirtualMemory::from_boot_tables() };
+            let mut vmm = unsafe { VirtualMemory::from_boot_tables() };
             let process_table = unsafe { &mut *(0xFFFF_8000_0000_1000 as *mut ProcessTable) };
             match process_table.munmap(pid, addr, len, frames, &mut vmm) {
                 Ok(_) => registers.rax = 0,
@@ -825,7 +825,7 @@ pub extern "C" fn kernel_syscall_dispatch(registers: *mut SyscallRegisters) {
                 unsafe { core::mem::zeroed() },
                 None,
             );
-            let vmm = unsafe { VirtualMemory::from_boot_tables() };
+            let mut vmm = unsafe { VirtualMemory::from_boot_tables() };
             let process_table = unsafe { &mut *(0xFFFF_8000_0000_1000 as *mut ProcessTable) };
             match process_table.exec(pid, entry, stack, frames, &mut vmm) {
                 Ok(_) => registers.rax = 0,

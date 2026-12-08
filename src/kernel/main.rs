@@ -187,7 +187,7 @@ pub extern "C" fn kernel_main(boot_magic: u32, boot_info_ptr: *const u8) -> ! {
     }
 
     serial_write(b"Initializing ACPI...\r\n");
-    match acpi::AcpiTables::parse(boot_info.memory_map(), boot_info.reserved_region()) {
+    match acpi::AcpiTables::parse(&boot_info.memory_map(), boot_info.reserved_region()) {
         Ok(acpi_tables) => {
             serial_write(b"ACPI tables parsed successfully\r\n");
             if let Some(fadt) = &acpi_tables.fadt {
@@ -223,8 +223,8 @@ pub extern "C" fn kernel_main(boot_magic: u32, boot_info_ptr: *const u8) -> ! {
         pci::enable_bus_master(&ahci_dev);
         pci::enable_memory_space(&ahci_dev);
 
-        match unsafe { ahci::AhciController::new(&ahci_dev, &mut frames, &mut virtual_memory) } {
-            Ok(mut ahci) => {
+        let mut ahci = match unsafe { ahci::AhciController::new(&ahci_dev, &mut frames, &mut virtual_memory) } {
+            Ok(ahci) => {
                 serial_write(b"AHCI controller initialized\r\n");
                 for i in 0..ahci.num_ports {
                     if let Some(info) = ahci.port_info(i) {
@@ -237,25 +237,30 @@ pub extern "C" fn kernel_main(boot_magic: u32, boot_info_ptr: *const u8) -> ! {
                         serial_write(b"\r\n");
                     }
                 }
-
-                serial_write(b"Attempting ZFS mount on first AHCI port...\r\n");
-                let mut zfs_dev = AhciBlockDevice { controller: &mut ahci, port: 0 };
-                match unsafe { zfs::ZfsFilesystem::new(&mut zfs_dev as *mut dyn zfs::BlockDevice) } {
-                    Ok(zfs) => {
-                        serial_write(b"ZFS filesystem mounted successfully\r\n");
-                        serial_write(b"Block size: ");
-                        serial_write_hex(zfs.block_size);
-                        serial_write(b"\r\n");
-                    }
-                    Err(e) => {
-                        serial_write(b"ZFS mount failed: ");
-                        serial_write_hex(e as u64);
-                        serial_write(b"\r\n");
-                    }
-                }
+                ahci
             }
             Err(e) => {
                 serial_write(b"AHCI initialization failed: ");
+                serial_write_hex(e as u64);
+                serial_write(b"\r\n");
+                // Return early or use a dummy
+                serial_write(b"Skipping ZFS mount due to AHCI failure\r\n");
+                // Create a dummy ahci that won't be used
+                loop { crate::kernel::interrupts::wait_ticks(1000); }
+            }
+        };
+
+        serial_write(b"Attempting ZFS mount on first AHCI port...\r\n");
+        let mut zfs_dev = AhciBlockDevice { controller: &mut ahci as *mut ahci::AhciController, port: 0 };
+        match unsafe { zfs::ZfsFilesystem::new(&mut zfs_dev as *mut dyn zfs::BlockDevice) } {
+            Ok(zfs) => {
+                serial_write(b"ZFS filesystem mounted successfully\r\n");
+                serial_write(b"Block size: ");
+                serial_write_hex(zfs.block_size);
+                serial_write(b"\r\n");
+            }
+            Err(e) => {
+                serial_write(b"ZFS mount failed: ");
                 serial_write_hex(e as u64);
                 serial_write(b"\r\n");
             }
@@ -446,19 +451,19 @@ pub extern "C" fn kernel_main(boot_magic: u32, boot_info_ptr: *const u8) -> ! {
     }
 }
 
-struct AhciBlockDevice<'a> {
-    controller: &'a mut ahci::AhciController,
+struct AhciBlockDevice {
+    controller: *mut ahci::AhciController,
     port: u8,
 }
 
-impl zfs::BlockDevice for AhciBlockDevice<'_> {
+impl zfs::BlockDevice for AhciBlockDevice {
     fn read_blocks(&mut self, lba: u64, count: u32, buffer: *mut u8) -> Result<(), zfs::ZfsError> {
-        self.controller.read_sectors(self.port, lba, count, buffer)
+        unsafe { (*self.controller).read_sectors(self.port, lba, count, buffer) }
             .map_err(|_| zfs::ZfsError::IoError)
     }
 
     fn write_blocks(&mut self, lba: u64, count: u32, buffer: *const u8) -> Result<(), zfs::ZfsError> {
-        self.controller.write_sectors(self.port, lba, count, buffer)
+        unsafe { (*self.controller).write_sectors(self.port, lba, count, buffer) }
             .map_err(|_| zfs::ZfsError::IoError)
     }
 

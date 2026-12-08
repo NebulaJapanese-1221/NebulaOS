@@ -56,7 +56,7 @@ struct SdtHeader {
 
 #[repr(C, packed)]
 #[derive(Clone, Copy)]
-struct Fadt {
+pub struct Fadt {
     header: SdtHeader,
     firmware_ctrl: u32,
     dsdt: u32,
@@ -113,7 +113,7 @@ struct Fadt {
 
 #[repr(C, packed)]
 #[derive(Clone, Copy)]
-struct Madt {
+pub struct Madt {
     header: SdtHeader,
     local_apic_address: u32,
     flags: u32,
@@ -121,7 +121,7 @@ struct Madt {
 
 #[repr(C, packed)]
 #[derive(Clone, Copy)]
-struct MadtEntryHeader {
+pub struct MadtEntryHeader {
     entry_type: u8,
     length: u8,
 }
@@ -137,7 +137,7 @@ const MADT_X2APIC: u8 = 9;
 
 #[repr(C, packed)]
 #[derive(Clone, Copy)]
-struct MadtLocalApic {
+pub struct MadtLocalApic {
     header: MadtEntryHeader,
     processor_id: u8,
     apic_id: u8,
@@ -146,7 +146,7 @@ struct MadtLocalApic {
 
 #[repr(C, packed)]
 #[derive(Clone, Copy)]
-struct MadtIoApic {
+pub struct MadtIoApic {
     header: MadtEntryHeader,
     io_apic_id: u8,
     reserved: u8,
@@ -156,7 +156,7 @@ struct MadtIoApic {
 
 #[repr(C, packed)]
 #[derive(Clone, Copy)]
-struct MadtInterruptOverride {
+pub struct MadtInterruptOverride {
     header: MadtEntryHeader,
     bus: u8,
     source: u8,
