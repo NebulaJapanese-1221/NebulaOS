@@ -25,7 +25,7 @@ For Debian/Ubuntu:
 - sudo apt install nasm grub-common xorriso qemu-system-x86
 
 For Fedora:
-- sudo dnf install nasm grub2-tools xorriso qemu-system-x86
+- sudo dnf install nasm grub2-tools xorriso qemu-system-x86 grub2-pc-modules
 
 For Arch Linux:
 - sudo pacman -S nasm grub xorriso qemu

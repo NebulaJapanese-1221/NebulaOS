@@ -22,6 +22,9 @@ KERNEL_SOURCES := $(wildcard src/kernel/*.rs src/kernel/memory/*.rs)
 DRIVER_SOURCES := $(wildcard src/drivers/*.rs)
 USERSPACE_SOURCES := $(wildcard src/userspace/*.rs src/userspace/apps/*.rs src/userspace/desktop/*.rs)
 
+# Detect GRUB command (grub-mkrescue on Debian/Ubuntu, grub2-mkrescue on Fedora/RHEL)
+GRUB_MKRESCUE := $(shell which grub-mkrescue 2>/dev/null || which grub2-mkrescue 2>/dev/null)
+
 .PHONY: all kernel iso check run clean
 
 all: iso
@@ -34,10 +37,14 @@ $(KERNEL): src/kernel/main.rs $(KERNEL_SOURCES) $(DRIVER_SOURCES) $(USERSPACE_SO
 iso: $(ISO)
 
 $(ISO): $(KERNEL) grub/grub.cfg
+	@if [ -z "$(GRUB_MKRESCUE)" ]; then \
+		echo "Error: grub-mkrescue or grub2-mkrescue not found in PATH"; \
+		exit 1; \
+	fi
 	mkdir -p $(ISO_ROOT)/boot/grub
 	cp $(KERNEL) $(ISO_ROOT)/boot/nebulaos
 	cp grub/grub.cfg $(ISO_ROOT)/boot/grub/grub.cfg
-	grub-mkrescue -o $@ $(ISO_ROOT)
+	$(GRUB_MKRESCUE) -o $@ $(ISO_ROOT)
 
 check: $(KERNEL)
 	grub-file --is-x86-multiboot2 $(KERNEL)
