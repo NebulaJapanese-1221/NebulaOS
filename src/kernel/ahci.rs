@@ -256,7 +256,7 @@ struct IdentifyData {
 pub struct AhciController {
     hba: *mut HbaMem,
     ports: [Option<AhciPort>; MAX_PORTS],
-    num_ports: u8,
+    pub num_ports: u8,
 }
 
 struct AhciPort {
@@ -278,7 +278,7 @@ impl AhciController {
         }
         let hba_base = (bar5 & 0xFFFF_FFFC) as u64;
 
-        vmm.map_frame(hba_base, hba_base, frames, PRESENT_WRITABLE)
+        vmm.map_frame(hba_base, hba_base, frames)
             .ok_or(AhciError::MappingFailed)?;
 
         let hba = hba_base as *mut HbaMem;
@@ -324,14 +324,11 @@ impl AhciController {
 
         let port_mem_frames = (PORT_MEM_SIZE + 4095) / 4096;
         let mut port_mem_base = 0u64;
-        for _ in 0..port_mem_frames {
+        for i in 0..port_mem_frames {
             let frame = frames.allocate_frame().ok_or(AhciError::OutOfMemory)?;
-            if port_mem_base == 0 {
-                port_mem_base = frame;
-            }
-            vmm.map_frame(port_mem_base, frame, frames, PRESENT_WRITABLE)
+            let virt_addr = port_mem_base + i as u64 * 4096;
+            vmm.map_frame(virt_addr, frame, frames)
                 .ok_or(AhciError::MappingFailed)?;
-            port_mem_base += 4096;
         }
 
         ptr::write_bytes(port_mem_base as *mut u8, 0, PORT_MEM_SIZE);
@@ -391,10 +388,10 @@ impl AhciController {
         (*fis).device = 0x40;
         (*fis).countl = 1;
 
-        let identify_buffer = crate::memory::frame_allocator::FrameAllocator::new(
-            crate::memory::BootInfo::parse(core::ptr::null()).unwrap().memory_map(),
-            crate::memory::boot_info::MemoryRegion { base: 0, length: 0, kind: 0 },
-            crate::memory::boot_info::MemoryRegion { base: 0, length: 0, kind: 0 },
+        let identify_buffer = crate::kernel::memory::frame_allocator::FrameAllocator::new(
+            crate::kernel::BootInfo::parse(core::ptr::null()).unwrap().memory_map(),
+            crate::kernel::boot_info::MemoryRegion { base: 0, length: 0, kind: 0 },
+            crate::kernel::boot_info::MemoryRegion { base: 0, length: 0, kind: 0 },
             None,
         ).allocate_frame().ok_or(AhciError::OutOfMemory)?;
 
@@ -440,16 +437,15 @@ impl AhciController {
 
     pub fn read_sectors(&mut self, port_index: u8, lba: u64, count: u32, buffer: *mut u8) -> Result<(), AhciError> {
         let port = self.ports[port_index as usize].as_mut().ok_or(AhciError::PortNotInitialized)?;
-        self.execute_command(port, lba, count, buffer, CMD_READ_DMA_EXT, true)
+        Self::execute_command(port, lba, count, buffer, CMD_READ_DMA_EXT, true)
     }
 
     pub fn write_sectors(&mut self, port_index: u8, lba: u64, count: u32, buffer: *const u8) -> Result<(), AhciError> {
         let port = self.ports[port_index as usize].as_mut().ok_or(AhciError::PortNotInitialized)?;
-        self.execute_command(port, lba, count, buffer as *mut u8, CMD_WRITE_DMA_EXT, false)
+        Self::execute_command(port, lba, count, buffer as *mut u8, CMD_WRITE_DMA_EXT, false)
     }
 
     unsafe fn execute_command(
-        &self,
         port: &mut AhciPort,
         lba: u64,
         count: u32,
@@ -513,10 +509,17 @@ impl AhciController {
             port_index: p.port_index,
             sector_size: p.sector_size,
             total_sectors: p.total_sectors,
-            model: alloc::str::from_utf8(&alloc::vec![
-                (p.ident.model_number[0] & 0xFF) as u8,
-                (p.ident.model_number[0] >> 8) as u8,
-            ]).unwrap_or("Unknown"),
+            model: {
+                let model_bytes: [u8; 40] = core::array::from_fn(|i| {
+                    let word = p.ident.model_number[i / 2];
+                    if i % 2 == 0 {
+                        (word & 0xFF) as u8
+                    } else {
+                        (word >> 8) as u8
+                    }
+                });
+                alloc::str::from_utf8(&model_bytes).unwrap_or("Unknown")
+            },
         })
     }
 }

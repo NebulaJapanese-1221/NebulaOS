@@ -339,6 +339,7 @@ pub extern "C" fn kernel_main(boot_magic: u32, boot_info_ptr: *const u8) -> ! {
     let mut terminal = TerminalApp::new();
     let mut task_manager = TaskManagerApp::new();
     let mut file_manager = FileManagerApp::new();
+    let mut window_manager = WindowManager::new(screen_width, screen_height);
     if let Some(screen) = display.as_mut() {
         userspace::desktop::render_boot_screen(screen, 0);
         serial_write(b"Boot screen displayed\r\n");

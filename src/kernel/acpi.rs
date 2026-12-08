@@ -189,7 +189,7 @@ impl AcpiTables {
             interrupt_overrides: heapless::Vec::new(),
         };
 
-        let entry_count = (xsdt.length - size_of::<SdtHeader>()) / 8;
+        let entry_count = ((xsdt.length as usize) - size_of::<SdtHeader>()) / 8;
         let entries = unsafe { slice::from_raw_parts((xsdt as *const SdtHeader).add(1).cast::<u64>(), entry_count) };
 
         for &entry_addr in entries {
@@ -222,16 +222,16 @@ fn find_rsdp(memory_map: &MemoryMap<'_>, reserved_region: MemoryRegion) -> Resul
         let region_end = region.base.saturating_add(region.length);
         if region_start >= 0xE0000 && region_end <= 0x100000 {
             let rsdp = scan_rsdp_range(region_start, region_end)?;
-            if rsdp.is_some() {
-                return rsdp;
+            if let Some(rsdp) = rsdp {
+                return Ok(rsdp);
             }
         }
     }
 
     if reserved_region.length > 0 {
         let rsdp = scan_rsdp_range(reserved_region.base, reserved_region.base.saturating_add(reserved_region.length))?;
-        if rsdp.is_some() {
-            return rsdp;
+        if let Some(rsdp) = rsdp {
+            return Ok(rsdp);
         }
     }
 

@@ -305,10 +305,10 @@ fn copy_page_tables(
         let pd_index = (addr >> 21) & 0x1FF;
         let pt_index = (addr >> 12) & 0x1FF;
 
-        let src_pml4 = unsafe { &*src_vmm.pml4 };
-        let dst_pml4 = unsafe { &mut *dst_vmm.pml4 };
+        let src_pml4 = src_vmm.pml4 as *const u64;
+        let dst_pml4 = dst_vmm.pml4 as *mut u64;
 
-        let src_pdpt_entry = src_pml4[pml4_index as usize];
+        let src_pdpt_entry = unsafe { src_pml4.add(pml4_index as usize).read() };
         if src_pdpt_entry & 1 == 0 {
             addr += 1u64 << 30;
             continue;
@@ -670,9 +670,13 @@ impl ProcessTable {
     }
 
     pub fn mark_exited(&mut self, pid: u32) -> bool {
-        if let Some(process) = self.processes.iter_mut().find(|process| process.pid == pid && process.state != ProcessState::Empty) {
-            process.state = ProcessState::Exited;
-            if let Some(parent) = self.processes.iter_mut().find(|p| p.pid == process.ppid) {
+        let ppid = self.processes.iter().find(|process| process.pid == pid && process.state != ProcessState::Empty).map(|p| p.ppid);
+        
+        if let Some(ppid) = ppid {
+            if let Some(process) = self.processes.iter_mut().find(|process| process.pid == pid && process.state != ProcessState::Empty) {
+                process.state = ProcessState::Exited;
+            }
+            if let Some(parent) = self.processes.iter_mut().find(|p| p.pid == ppid) {
                 parent.signals |= 1u64 << SIGCHLD;
             }
             true

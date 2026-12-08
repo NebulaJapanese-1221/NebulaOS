@@ -56,15 +56,17 @@ pub struct PciDevice {
 }
 
 pub fn read_config_dword(address: PciAddress, offset: u8) -> u32 {
+    let mut result: u32;
     unsafe {
         asm!(
             "out dx, eax",
             "in eax, dx",
             in("dx") CONFIG_ADDRESS,
             in("eax") address.config_address(offset),
-            out("eax") _
+            lateout("eax") result
         )
     }
+    result
 }
 
 pub fn write_config_dword(address: PciAddress, offset: u8, value: u32) {

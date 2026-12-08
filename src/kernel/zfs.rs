@@ -23,6 +23,7 @@ pub trait BlockDevice {
 use core::mem::{size_of, transmute};
 use core::ptr;
 use alloc::vec::Vec;
+use alloc::vec;
 use alloc::string::{String, ToString};
 
 const VDEV_LABEL_SIZE: usize = 256 * 1024;

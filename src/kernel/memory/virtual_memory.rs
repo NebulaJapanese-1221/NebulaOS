@@ -21,14 +21,14 @@ use super::frame_allocator::FrameAllocator;
 
 pub const KERNEL_HEAP_START: u64 = 0xFFFF_8000_0000_0000;
 pub const KERNEL_HEAP_SIZE: usize = 1024 * 1024;
-const PAGE_SIZE: u64 = 4096;
+pub const PAGE_SIZE: u64 = 4096;
 const PAGE_COUNT: usize = KERNEL_HEAP_SIZE / PAGE_SIZE as usize;
-const PAGE_TABLE_ADDRESS_MASK: u64 = 0x000F_FFFF_FFFF_F000;
-const PRESENT_WRITABLE: u64 = 0x003;
-const USER_ACCESSIBLE: u64 = 0x004;
+pub const PAGE_TABLE_ADDRESS_MASK: u64 = 0x000F_FFFF_FFFF_F000;
+pub const PRESENT_WRITABLE: u64 = 0x003;
+pub const USER_ACCESSIBLE: u64 = 0x004;
 
 pub struct VirtualMemory {
-    pml4: *mut u64,
+    pub pml4: *mut u64,
 }
 
 extern "C" {

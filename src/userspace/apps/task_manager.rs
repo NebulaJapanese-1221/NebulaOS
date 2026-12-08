@@ -15,7 +15,8 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 use crate::kernel::framebuffer::{Color, FramebufferWriter};
-use alloc::string::ToString;
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
 
 pub struct TaskManagerApp {
     tasks: Vec<Task>,
@@ -23,15 +24,15 @@ pub struct TaskManagerApp {
 }
 
 #[derive(Clone)]
-struct Task {
-    id: u16,
-    description: String,
-    priority: u8,
-    status: TaskStatus,
+pub struct Task {
+    pub id: u16,
+    pub description: String,
+    pub priority: u8,
+    pub status: TaskStatus,
 }
 
 #[derive(Clone)]
-enum TaskStatus {
+pub enum TaskStatus {
     Pending,
     Active,
     Completed,

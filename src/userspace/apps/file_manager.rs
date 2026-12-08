@@ -17,6 +17,8 @@
 use crate::kernel::framebuffer::{Color, FramebufferWriter};
 use crate::userspace::desktop::window_manager::WindowRect;
 use crate::kernel::vfs::{Vfs, FileType};
+use alloc::format;
+use alloc::string::{String, ToString};
 
 const MAX_ENTRIES: usize = 64;
 const MAX_PATH_LEN: usize = 256;

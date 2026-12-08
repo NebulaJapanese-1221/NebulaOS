@@ -20,6 +20,7 @@ use crate::kernel::framebuffer::{Color, FramebufferWriter};
 use crate::userspace::apps::settings::SettingsApp;
 use crate::userspace::apps::terminal::TerminalApp;
 use crate::userspace::apps::file_manager::FileManagerApp;
+use crate::userspace::apps::task_manager::{Task, TaskStatus};
 use self::window_manager::{WindowManager, WindowRect};
 
 pub fn render(
@@ -150,49 +151,6 @@ pub fn draw_text(surface: &mut FramebufferWriter, mut x: u32, y: u32, scale: u32
     }
 }
 
-fn glyph(byte: u8) -> [u8; 7] {
-    match byte.to_ascii_uppercase() {
-        b'A' => [14,17,17,31,17,17,17],
-        b'B' => [30,17,17,30,17,17,30],
-        b'C' => [14,17,16,16,16,17,14],
-        b'D' => [30,17,17,17,17,17,30],
-        b'E' => [31,16,16,30,16,16,31],
-        b'F' => [31,16,16,30,16,16,16],
-        b'G' => [14,17,16,23,17,17,15],
-        b'H' => [17,17,17,31,17,17,17],
-        b'I' => [31,4,4,4,4,4,31],
-        b'J' => [7,2,2,2,18,18,12],
-        b'K' => [17,18,20,24,20,18,17],
-        b'L' => [16,16,16,16,16,16,31],
-        b'M' => [17,27,21,21,17,17,17],
-        b'N' => [17,25,21,19,17,17,17],
-        b'O' => [14,17,17,17,17,17,14],
-        b'P' => [30,17,17,30,16,16,16],
-        b'Q' => [14,17,17,17,21,18,13],
-        b'R' => [30,17,17,30,20,18,17],
-        b'S' => [15,16,16,14,1,1,30],
-        b'T' => [31,4,4,4,4,4,4],
-        b'U' => [17,17,17,17,17,17,14],
-        b'V' => [17,17,17,17,17,10,4],
-        b'W' => [17,17,17,21,21,21,10],
-        b'X' => [17,17,10,4,10,17,17],
-        b'Y' => [17,17,10,4,4,4,4],
-        b'Z' => [31,1,2,4,8,16,31],
-        b'0' => [14,17,19,21,25,17,14],
-        b'1' => [4,12,4,4,4,4,14],
-        b'2' => [14,17,1,2,4,8,31],
-        b'3' => [30,1,1,14,1,1,30],
-        b'4' => [2,6,10,18,31,2,2],
-        b'5' => [31,16,16,30,1,1,30],
-        b'6' => [14,16,16,30,17,17,14],
-        b'7' => [31,1,2,4,8,8,8],
-        b'8' => [14,17,17,14,17,17,14],
-        b'9' => [14,17,17,15,1,1,14],
-        b' ' => [0;7],
-        _ => [0;7],
-    }
-}
-
 fn draw_circle(surface: &mut FramebufferWriter, x: u32, y: u32, radius: u32, color: Color) {
     let radius_i = radius as i32;
     for dy in -radius_i..=radius_i {
@@ -233,7 +191,7 @@ pub fn render_boot_screen(surface: &mut FramebufferWriter, progress: u8) {
     text(surface, card_x + card_width.saturating_sub(title_width) / 2, card_y + 35, 5, b"NEBULAOS", Color::rgb(247, 245, 232));
     text(surface, card_x + 110, card_y + 91, 2, b"UNDER CONSTRUCTION", Color::rgb(247, 184, 45));
     text(surface, card_x + 110, card_y + 127, 1, b"PREPARING YOUR WORKSPACE", Color::rgb(193, 204, 194));
-    text(surface, card_x + card_width.saturating_sub(96), card_y + 219, 1, b"v0.0.1-Dev1", Color::rgb(193, 204, 194));
+    text(surface, card_x + card_width.saturating_sub(96), card_y + 219, 1, b"v0.1.0", Color::rgb(193, 204, 194));
 
     draw_boot_progress(surface, card_x, card_y, card_width, progress);
     surface.present();
@@ -359,7 +317,7 @@ fn draw_top_bar(surface: &mut FramebufferWriter, accent: Color, high_contrast: b
     surface.fill_rect(34, 25, 7, 7, accent);
     text(surface, 49, 18, 2, b"START", Color::rgb(242, 245, 234));
 
-    text(surface, 154, 19, 1, b"NEBULAOS  v0.0.1-Dev1", Color::rgb(167, 187, 184));
+    text(surface, 154, 19, 1, b"NEBULAOS  v0.1.0", Color::rgb(167, 187, 184));
     let right = width.saturating_sub(118);
     surface.fill_rect(right.saturating_sub(16), 21, 6, 6, accent);
     text(surface, right, 19, 1, b"SYSTEM READY", Color::rgb(225, 233, 223));
@@ -442,31 +400,8 @@ fn draw_pointer(surface: &mut FramebufferWriter, x: u32, y: u32) {
 fn text(surface: &mut FramebufferWriter, x: u32, y: u32, scale: u32, bytes: &[u8], color: Color) {
     draw_text(surface, x, y, scale, bytes, color);
 }
-
 fn glyph(byte: u8) -> [u8; 7] {
     match byte.to_ascii_uppercase() {
-        b'A' => [0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11],
-        b'B' => [0x1E, 0x11, 0x11, 0x1E, 0x11, 0x11, 0x1E],
-        b'C' => [0x0E, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0E],
-        b'D' => [0x1E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x1E],
-        b'E' => [0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x1F],
-        b'F' => [0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x10],
-        b'G' => [0x0E, 0x11, 0x10, 0x17, 0x11, 0x11, 0x0F],
-        b'H' => [0x11, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11],
-        b'I' => [0x1F, 0x04, 0x04, 0x04, 0x04, 0x04, 0x1F],
-        b'J' => [0x07, 0x02, 0x02, 0x02, 0x12, 0x12, 0x0C],
-        b'K' => [0x11, 0x12, 0x14, 0x18, 0x14, 0x12, 0x11],
-        b'L' => [0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1F],
-        b'M' => [0x11, 0x1B, 0x15, 0x15, 0x11, 0x11, 0x11],
-        b'N' => [0x11, 0x19, 0x15, 0x13, 0x11, 0x11, 0x11],
-        b'O' => [0x0E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E],
-        b'P' => [0x1E, 0x11, 0x11, 0x1E, 0x10, 0x10, 0x10],
-        b'Q' => [0x0E, 0x11, 0x11, 0x11, 0x15, 0x12, 0x0D],
-        b'R' => [0x1E, 0x11, 0x11, 0x1E, 0x14, 0x12, 0x11],
-        b'S' => [0x0F, 0x10, 0x10, 0x0E, 0x01, 0x01, 0x1E],
-        b'T' => [0x1F, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04],
-        b'U' => [0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E],
-        b'V' => [0x11, 0x11, 0x11, 0x11, 0x11, 0x0A, 0x04],
         b'W' => [0x11, 0x11, 0x11, 0x15, 0x15, 0x15, 0x0A],
         b'X' => [0x11, 0x11, 0x0A, 0x04, 0x0A, 0x11, 0x11],
         b'Y' => [0x11, 0x11, 0x0A, 0x04, 0x04, 0x04, 0x04],

@@ -17,6 +17,9 @@
 use crate::kernel::framebuffer::{Color, FramebufferWriter};
 use crate::userspace::desktop::window_manager::WindowRect;
 use crate::kernel::vfs::{Vfs, VfsError, FileType};
+use alloc::format;
+use alloc::vec::Vec;
+use alloc::string::ToString;
 
 const HISTORY_LINES: usize = 32;
 const LINE_CAPACITY: usize = 80;
@@ -46,7 +49,7 @@ impl TerminalApp {
             vfs: Vfs::new(),
         };
         app.cwd[0] = b'/';
-        app.push_line(b"NEBULAOS TERMINAL v0.0.1");
+        app.push_line(b"NEBULAOS TERMINAL v0.1.0");
         app.push_line(b"TYPE HELP FOR COMMANDS");
         app.push_line(b"");
         app
@@ -205,10 +208,12 @@ impl TerminalApp {
     }
 
     fn cmd_ls(&mut self, args: &[&[u8]]) {
+        let path_buf;
         let path = if args.is_empty() {
             &self.cwd[..self.cwd_len]
         } else {
-            &self.resolve_path(args[0])
+            path_buf = self.resolve_path(args[0]);
+            &path_buf[..]
         };
 
         let path_str = core::str::from_utf8(&path[..path.iter().position(|&b| b == 0).unwrap_or(path.len())]).unwrap_or("/");
@@ -240,10 +245,12 @@ impl TerminalApp {
     }
 
     fn cmd_cd(&mut self, args: &[&[u8]]) {
+        let path_buf;
         let path = if args.is_empty() {
             b"/"
         } else {
-            &self.resolve_path(args[0])
+            path_buf = self.resolve_path(args[0]);
+            &path_buf[..]
         };
 
         let path_str = core::str::from_utf8(&path[..path.iter().position(|&b| b == 0).unwrap_or(path.len())]).unwrap_or("/");
