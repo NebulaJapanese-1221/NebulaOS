@@ -28,5 +28,6 @@ pub mod ahci;
 pub mod zfs;
 pub mod vfs;
 pub mod serial;
+pub mod vga_text;
 
 pub use boot_info::BootInfo;

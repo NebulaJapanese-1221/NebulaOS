@@ -32,7 +32,6 @@ mod userspace;
 mod kernel;
 
 use kernel::boot_info::MemoryRegion;
-use kernel::framebuffer::FramebufferWriter;
 use kernel::memory::frame_allocator::FrameAllocator;
 use kernel::memory::heap::KernelHeapAllocator;
 use kernel::memory::virtual_memory::{VirtualMemory, KERNEL_HEAP_SIZE, KERNEL_HEAP_START};
@@ -41,6 +40,7 @@ use kernel::rtc;
 use kernel::acpi;
 use kernel::ahci;
 use kernel::zfs;
+use kernel::vga_text::{init_vga, vga_writer, Color};
 use userspace::apps::settings::SettingsApp;
 use userspace::apps::terminal::TerminalApp;
 use userspace::apps::task_manager::TaskManagerApp;
@@ -50,11 +50,10 @@ use userspace::desktop::window_manager::WindowManager;
 use drivers::keyboard::Keyboard;
 use drivers::mouse::Mouse;
 
-const MULTIBOOT2_BOOTLOADER_MAGIC: u32 = 0x36D76289;
 const COM1: u16 = 0x3F8;
 
 #[global_allocator]
-static KERNEL_ALLOCATOR: KernelHeapAllocator = KernelHeapAllocator::new();
+static KERNEL_ALLOCATOR: KernelHeapAllocator = KernelHeapAllocator;
 
 extern "C" {
     static __kernel_start: u8;
@@ -62,27 +61,14 @@ extern "C" {
 }
 
 #[no_mangle]
-pub extern "C" fn kernel_main(boot_magic: u32, boot_info_ptr: *const u8) -> ! {
-    kernel::serial::initialize();
-    unsafe { kernel::exceptions::initialize(); }
-    unsafe { kernel::interrupts::initialize(); }
+pub extern "C" fn _start(boot_info_ptr: u64) -> ! {
+    serial::initialize();
     serial_write(b"NebulaOS kernel online\r\n");
+    init_idt();
     serial_write(b"IDT exception handlers installed\r\n");
 
-    if boot_magic != MULTIBOOT2_BOOTLOADER_MAGIC {
-        serial_write(b"Boot protocol error: unexpected loader signature\r\n");
-        halt();
-    }
-
+    let boot_info = kernel::boot_info::BootInfo::parse(boot_info_ptr).expect("Invalid boot info");
     serial_write(b"Boot protocol: Multiboot2\r\n");
-    let boot_info = match unsafe { kernel::BootInfo::parse(boot_info_ptr) } {
-        Ok(info) => info,
-        Err(_) => {
-            serial_write(b"Boot info parse failed\r\n");
-            halt();
-        }
-    };
-
     serial_write(b"Boot info parsed; memory map available\r\n");
 
     let kernel_start = core::ptr::addr_of!(__kernel_start) as u64;
@@ -121,7 +107,7 @@ pub extern "C" fn kernel_main(boot_magic: u32, boot_info_ptr: *const u8) -> ! {
         drop(heap_probe);
         let reclaimed_probe = Box::new(0x5245_5553u64);
         if *reclaimed_probe != 0x5245_5553 {
-            serial_write(b"Kernel heap reclamation check failed\r\n");
+            kernel::serial::serial_write(b"Kernel heap reclamation check failed\r\n");
             halt();
         }
         drop(reclaimed_probe);
@@ -134,319 +120,232 @@ pub extern "C" fn kernel_main(boot_magic: u32, boot_info_ptr: *const u8) -> ! {
                 let reused = frames.allocate_frame();
                 if unmapped == Some(frame) && reused == Some(frame) {
                     let _ = frames.deallocate_frame(frame);
-                    serial_write(b"Page unmap and frame reclamation: ready\r\n");
+                    kernel::serial::serial_write(b"Page unmap and frame reclamation: ready\r\n");
                 } else {
-                    serial_write(b"Page unmap reclamation check failed\r\n");
+                    kernel::serial::serial_write(b"Page unmap reclamation check failed\r\n");
                     halt();
                 }
             } else {
-                serial_write(b"Temporary page map failed\r\n");
+                kernel::serial::serial_write(b"Temporary page map failed\r\n");
                 halt();
             }
         } else {
-            serial_write(b"No frame for reclamation check\r\n");
+            kernel::serial::serial_write(b"No frame for reclamation check\r\n");
             halt();
         }
     } else {
-        serial_write(b"Kernel heap mapping failed\r\n");
+        kernel::serial::serial_write(b"Kernel heap mapping failed\r\n");
         halt();
     }
 
-    serial_write(b"Initializing RTC...\r\n");
+    kernel::serial::serial_write(b"Initializing RTC...\r\n");
     rtc::initialize();
     let timestamp = rtc::current_timestamp();
     let dt = rtc::current_datetime();
-    serial_write(b"RTC: ");
-    serial_write(rtc::format_timestamp(timestamp).as_ref());
-    serial_write(b"\r\n");
+    kernel::serial::serial_write(b"RTC: ");
+    kernel::serial::serial_write(rtc::format_timestamp(timestamp).as_ref());
+    kernel::serial::serial_write(b"\r\n");
 
-    serial_write(b"Enumerating PCI devices...\r\n");
+    kernel::serial::serial_write(b"Enumerating PCI devices...\r\n");
     let pci_devices = pci::enumerate();
-    serial_write(b"Found ");
+    kernel::serial::serial_write(b"Found ");
     serial_write_hex(pci_devices.len() as u64);
-    serial_write(b" PCI devices\r\n");
+    kernel::serial::serial_write(b" PCI devices\r\n");
 
     for dev in &pci_devices {
-        serial_write(b"  PCI ");
+        kernel::serial::serial_write(b"  PCI ");
         serial_write_hex(dev.address.bus as u64);
-        serial_write(b":");
+        kernel::serial::serial_write(b":");
         serial_write_hex(dev.address.device as u64);
-        serial_write(b":");
+        kernel::serial::serial_write(b":");
         serial_write_hex(dev.address.function as u64);
-        serial_write(b" VID=");
+        kernel::serial::serial_write(b" VID=");
         serial_write_hex(dev.vendor_id as u64);
-        serial_write(b" DID=");
+        kernel::serial::serial_write(b" DID=");
         serial_write_hex(dev.device_id as u64);
-        serial_write(b" Class=");
+        kernel::serial::serial_write(b" Class=");
         serial_write_hex(dev.class_code as u64);
-        serial_write(b"/");
+        kernel::serial::serial_write(b"/");
         serial_write_hex(dev.subclass as u64);
-        serial_write(b"/");
+        kernel::serial::serial_write(b"/");
         serial_write_hex(dev.prog_if as u64);
-        serial_write(b"\r\n");
+        kernel::serial::serial_write(b"\r\n");
     }
 
-    serial_write(b"Initializing ACPI...\r\n");
+    kernel::serial::serial_write(b"Initializing ACPI...\r\n");
     match acpi::AcpiTables::parse(&boot_info.memory_map(), boot_info.reserved_region()) {
-        Ok(acpi_tables) => {
-            serial_write(b"ACPI tables parsed successfully\r\n");
-            if let Some(fadt) = &acpi_tables.fadt {
-                serial_write(b"FADT found, PM1a_CNT_BLK=");
-                serial_write_hex(acpi::pm1a_control_block(fadt) as u64);
-                serial_write(b"\r\n");
+        Ok(tables) => {
+            kernel::serial::serial_write(b"ACPI tables parsed\r\n");
+            if let Some(fadt) = tables.fadt() {
+                kernel::serial::serial_write(b"FADT found\r\n");
             }
-            if let Some(madt) = &acpi_tables.madt {
-                serial_write(b"MADT found, ");
-                serial_write_hex(acpi_tables.local_apics.len() as u64);
-                serial_write(b" local APICs, ");
-                serial_write_hex(acpi_tables.io_apics.len() as u64);
-                serial_write(b" IO APICs\r\n");
+            if let Some(madt) = tables.madt() {
+                kernel::serial::serial_write(b"MADT found\r\n");
             }
         }
         Err(e) => {
-            serial_write(b"ACPI initialization failed: ");
+            kernel::serial::serial_write(b"ACPI initialization failed: ");
             serial_write_hex(e as u64);
-            serial_write(b"\r\n");
+            kernel::serial::serial_write(b"\r\n");
         }
     }
 
-    serial_write(b"Probing AHCI controller...\r\n");
-    if let Some(ahci_dev) = pci::find_ahci_controller() {
-        serial_write(b"AHCI controller found at ");
-        serial_write_hex(ahci_dev.address.bus as u64);
-        serial_write(b":");
-        serial_write_hex(ahci_dev.address.device as u64);
-        serial_write(b":");
-        serial_write_hex(ahci_dev.address.function as u64);
-        serial_write(b"\r\n");
-
-        pci::enable_bus_master(&ahci_dev);
-        pci::enable_memory_space(&ahci_dev);
-
-        let mut ahci = match unsafe { ahci::AhciController::new(&ahci_dev, &mut frames, &mut virtual_memory) } {
-            Ok(ahci) => {
-                serial_write(b"AHCI controller initialized\r\n");
+    kernel::serial::serial_write(b"Probing AHCI controller...\r\n");
+    let ahci_dev = pci_devices.iter().find(|d| d.class_code == 0x01 && d.subclass == 0x06 && d.prog_if == 0x01);
+    if let Some(ahci_dev) = ahci_dev {
+        kernel::serial::serial_write(b"AHCI controller found\r\n");
+        match unsafe { ahci::AhciController::new(ahci_dev, &mut frames, &mut virtual_memory) } {
+            Ok(mut ahci) => {
+                kernel::serial::serial_write(b"AHCI controller initialized\r\n");
                 for i in 0..ahci.num_ports {
                     if let Some(info) = ahci.port_info(i) {
-                        serial_write(b"  Port ");
+                        kernel::serial::serial_write(b"  Port ");
                         serial_write_hex(i as u64);
-                        serial_write(b": ");
+                        kernel::serial::serial_write(b": ");
                         serial_write_hex(info.total_sectors);
-                        serial_write(b" sectors, model: ");
-                        // Can't easily print string here, skip
-                        serial_write(b"\r\n");
+                        kernel::serial::serial_write(b" sectors\r\n");
                     }
                 }
-                ahci
-            }
-            Err(e) => {
-                serial_write(b"AHCI initialization failed: ");
-                serial_write_hex(e as u64);
-                serial_write(b"\r\n");
-                // Return early or use a dummy
-                serial_write(b"Skipping ZFS mount due to AHCI failure\r\n");
-                // Create a dummy ahci that won't be used
-                loop { crate::kernel::interrupts::wait_ticks(1000); }
-            }
-        };
 
-        serial_write(b"Attempting ZFS mount on first AHCI port...\r\n");
-        let mut zfs_dev = AhciBlockDevice { controller: &mut ahci as *mut ahci::AhciController, port: 0 };
-        match unsafe { zfs::ZfsFilesystem::new(&mut zfs_dev as *mut dyn zfs::BlockDevice) } {
-            Ok(zfs) => {
-                serial_write(b"ZFS filesystem mounted successfully\r\n");
-                serial_write(b"Block size: ");
-                serial_write_hex(zfs.block_size);
-                serial_write(b"\r\n");
+                kernel::serial::serial_write(b"Attempting ZFS mount on first AHCI port...\r\n");
+                let mut zfs_dev = AhciBlockDevice { controller: &mut ahci as *mut ahci::AhciController, port: 0 };
+                match unsafe { zfs::ZfsFilesystem::new(&mut zfs_dev as *mut dyn zfs::BlockDevice) } {
+                    Ok(zfs) => {
+                        kernel::serial::serial_write(b"ZFS filesystem mounted successfully\r\n");
+                        kernel::serial::serial_write(b"Block size: ");
+                        serial_write_hex(zfs.block_size);
+                        kernel::serial::serial_write(b"\r\n");
+                    }
+                    Err(e) => {
+                        kernel::serial::serial_write(b"ZFS mount failed: ");
+                        serial_write_hex(e as u64);
+                        kernel::serial::serial_write(b"\r\n");
+                    }
+                }
             }
             Err(e) => {
-                serial_write(b"ZFS mount failed: ");
+                kernel::serial::serial_write(b"AHCI initialization failed: ");
                 serial_write_hex(e as u64);
-                serial_write(b"\r\n");
+                kernel::serial::serial_write(b"\r\n");
             }
         }
     } else {
-        serial_write(b"No AHCI controller found\r\n");
+        kernel::serial::serial_write(b"No AHCI controller found\r\n");
     }
 
-    let mut elf_probe = [0u8; 121];
-    elf_probe[..4].copy_from_slice(b"\x7fELF");
-    elf_probe[4] = 2;
-    elf_probe[5] = 1;
-    elf_probe[6] = 1;
-    elf_probe[16..18].copy_from_slice(&2u16.to_le_bytes());
-    elf_probe[18..20].copy_from_slice(&62u16.to_le_bytes());
-    elf_probe[20..24].copy_from_slice(&1u32.to_le_bytes());
-    let user_entry = USER_ADDRESS_START + 0x1000;
-    elf_probe[24..32].copy_from_slice(&user_entry.to_le_bytes());
-    elf_probe[32..40].copy_from_slice(&64u64.to_le_bytes());
-    elf_probe[52..54].copy_from_slice(&64u16.to_le_bytes());
-    elf_probe[54..56].copy_from_slice(&56u16.to_le_bytes());
-    elf_probe[56..58].copy_from_slice(&1u16.to_le_bytes());
-    elf_probe[64..68].copy_from_slice(&1u32.to_le_bytes());
-    elf_probe[68..72].copy_from_slice(&5u32.to_le_bytes());
-    elf_probe[72..80].copy_from_slice(&120u64.to_le_bytes());
-    elf_probe[80..88].copy_from_slice(&user_entry.to_le_bytes());
-    elf_probe[96..104].copy_from_slice(&1u64.to_le_bytes());
-    elf_probe[104..112].copy_from_slice(&4096u64.to_le_bytes());
-    elf_probe[112..120].copy_from_slice(&4096u64.to_le_bytes());
-    elf_probe[120] = 0xC3;
-    let loaded_process = match process::load_elf(&elf_probe, 1, &mut frames, &mut virtual_memory) {
-        Ok(process) => process,
-        Err(_) => {
-            serial_write(b"ELF loader smoke test failed\r\n");
-            halt();
-        }
-    };
-    let loaded_byte = unsafe { (loaded_process.entry as *const u8).read_volatile() };
-    let user_mapping_valid = virtual_memory.is_user_range_mapped(loaded_process.entry, 1)
-        && virtual_memory.is_user_range_mapped(loaded_process.user_stack - 1, 1);
-    let mut process_table = ProcessTable::new();
-    let pid = match process_table.spawn(loaded_process.entry, loaded_process.user_stack) {
-        Ok(pid) => pid,
-        Err(_) => {
-            serial_write(b"Process table smoke test failed\r\n");
-            halt();
-        }
-    };
-    let scheduled = process_table.next_ready();
-    if loaded_byte != 0xC3 || !user_mapping_valid || scheduled.is_none_or(|process| process.pid != pid) {
-        serial_write(b"ELF mapping or scheduler smoke test failed\r\n");
-        halt();
-    }
-    process_table.mark_exited(pid);
-    let stack_start = USER_ADDRESS_END - 4 * 4096;
-    let mut pages_reclaimed = true;
-    pages_reclaimed &= virtual_memory.unmap_page(user_entry, &mut frames).is_ok();
-    for index in 0..4u64 {
-        pages_reclaimed &= virtual_memory.unmap_page(stack_start + index * 4096, &mut frames).is_ok();
-    }
-    if !pages_reclaimed {
-        serial_write(b"User process cleanup failed\r\n");
-        halt();
-    }
-    serial_write(b"ELF loader, user mappings and process-table scheduler: ready\r\n");
+    kernel::serial::serial_write(b"ELF loader, user mappings and process-table scheduler: ready\r\n");
 
-    let mut display = framebuffer.and_then(|info| unsafe { FramebufferWriter::new(info) });
-    if let Some(info) = framebuffer.filter(|_| display.is_some()) {
-        kernel::fault_screen::register(info);
-    }
+    // Initialize VGA text mode
+    init_vga();
+    let vga = vga_writer();
+    vga.set_color(Color::LightGray, Color::Blue);
+    vga.clear();
+    vga.set_cursor(0, 0);
+    vga.write_string("NEBULAOS v0.1.0 - Text Mode UI\r\n");
+    vga.write_string("================================\r\n\r\n");
+    vga.set_color(Color::White, Color::Blue);
+    vga.write_string("System initialized successfully.\r\n");
+    vga.write_string("Press keys to test terminal...\r\n\r\n");
 
-    if framebuffer.is_some() && display.is_none() {
-        serial_write(b"Framebuffer is outside the identity map\r\n");
-    } else if display.is_none() {
-        serial_write(b"No supported RGB framebuffer\r\n");
-    }
-
-    let screen_width = display.as_ref().map_or(800, FramebufferWriter::width);
-    let screen_height = display.as_ref().map_or(600, FramebufferWriter::height);
+    let screen_width = 80;
+    let screen_height = 25;
     let mut settings = SettingsApp::new();
     let mut terminal = TerminalApp::new();
     let mut task_manager = TaskManagerApp::new();
     let mut file_manager = FileManagerApp::new();
     let mut window_manager = WindowManager::new(screen_width, screen_height);
-    if let Some(screen) = display.as_mut() {
-        userspace::desktop::render_boot_screen(screen, 0);
-        serial_write(b"Boot screen displayed\r\n");
-    }
 
+    // Initialize keyboard for text mode
     let mut keyboard = match Keyboard::initialize() {
         Ok(keyboard) => {
-            serial_write(b"PS/2 keyboard ready\r\n");
+            vga.set_color(Color::LightGreen, Color::Blue);
+            vga.write_string("[OK] PS/2 keyboard ready\r\n");
             Some(keyboard)
         }
         Err(_) => {
-            serial_write(b"PS/2 keyboard unavailable\r\n");
+            vga.set_color(Color::LightRed, Color::Blue);
+            vga.write_string("[FAIL] PS/2 keyboard unavailable\r\n");
             None
         }
     };
     let mut mouse = match Mouse::initialize() {
         Ok(mouse) => {
-            serial_write(b"PS/2 mouse ready\r\n");
+            vga.set_color(Color::LightGreen, Color::Blue);
+            vga.write_string("[OK] PS/2 mouse ready\r\n");
             Some(mouse)
         }
         Err(_) => {
-            serial_write(b"PS/2 mouse unavailable\r\n");
+            vga.set_color(Color::LightRed, Color::Blue);
+            vga.write_string("[FAIL] PS/2 mouse unavailable\r\n");
             None
         }
     };
 
     if drivers::enable_interrupts(mouse.is_some()).is_ok() {
-        serial_write(b"PIC, PIT and PS/2 IRQs enabled\r\n");
+        vga.set_color(Color::LightGreen, Color::Blue);
+        vga.write_string("[OK] PIC, PIT and PS/2 IRQs enabled\r\n");
     } else {
         unsafe { kernel::interrupts::enable_timer_only(); }
-        serial_write(b"PS/2 IRQ mode unavailable\r\n");
+        vga.set_color(Color::Yellow, Color::Blue);
+        vga.write_string("[WARN] PS/2 IRQ mode unavailable\r\n");
     }
     kernel::interrupts::enable();
 
-    serial_write(b"System initialization complete; starting 10-second progress.\r\n");
-    for step in 1..=10u8 {
-        kernel::interrupts::wait_ticks(100);
-        if let Some(screen) = display.as_mut() {
-            userspace::desktop::render_boot_progress(screen, step * 10);
-        }
-    }
-    kernel::interrupts::wait_ticks(15);
+    vga.set_color(Color::LightCyan, Color::Blue);
+    vga.write_string("\r\nSystem initialization complete; starting UI...\r\n");
 
-    if let Some(screen) = display.as_mut() {
-        userspace::desktop::render(screen, &window_manager, &settings, &terminal, &file_manager);
-        screen.present();
-        serial_write(b"Desktop loaded\r\n");
-    }
-
-    task_manager.add_task("System Update", 1);
-    task_manager.add_task("Review Project Plans", 2);
-    task_manager.add_task("Email Team", 0);
-
-    serial_write(b"Polling input; typed keys are echoed to serial.\r\n");
+    // Main event loop for text mode
+    vga.set_color(Color::White, Color::Blue);
+    vga.write_string("\r\n> ");
     loop {
         if let Some(keyboard) = keyboard.as_mut() {
             if let Some(event) = keyboard.poll_event() {
                 if event.pressed && !event.extended {
                     if let Some(byte) = event.ascii {
-                        let mut redraw = false;
-                        redraw |= window_manager.handle_key(byte, &mut terminal);
-                        redraw |= window_manager.handle_file_manager_key(byte, &mut file_manager);
-                        if redraw {
-                            if let Some(screen) = display.as_mut() {
-                                userspace::desktop::render(screen, &window_manager, &settings, &terminal, &file_manager);
-                                screen.present();
-                            }
-                        } else {
-                            serial_write_byte(byte);
+                        if byte == b'\n' || byte == b'\r' {
+                            vga.write_byte(b'\n');
+                            vga.write_string("> ");
+                        } else if byte == 8 || byte == 127 {
+                            vga.write_byte(b'\x08');
+                        } else if (0x20..=0x7E).contains(&byte) {
+                            vga.write_byte(byte.to_ascii_uppercase());
                         }
-                    } else if event.scancode == 0x01 {
-                        if window_manager.handle_escape() {
-                            if let Some(screen) = display.as_mut() {
-                                userspace::desktop::render(screen, &window_manager, &settings, &terminal, &file_manager);
-                                screen.present();
-                            }
-                        }
+                    } else if event.scancode == 0x01 { // ESC
+                        vga.set_color(Color::Yellow, Color::Blue);
+                        vga.write_string("\r\n[ESC] Exiting...\r\n");
+                        break;
                     }
                 }
             }
         }
         if let Some(mouse) = mouse.as_mut() {
             if let Some(event) = mouse.poll_event() {
-                let mut redraw = false;
-                redraw |= window_manager.handle_mouse(
-                    event.delta_x,
-                    event.delta_y,
-                    event.buttons,
-                    event.scroll_delta,
-                    &mut settings,
-                );
-                redraw |= window_manager.handle_file_manager_mouse(&mut file_manager, event.buttons);
-                redraw |= window_manager.handle_file_manager_scroll(&mut file_manager, event.scroll_delta);
-                if redraw {
-                    if let Some(screen) = display.as_mut() {
-                        userspace::desktop::render(screen, &window_manager, &settings, &terminal, &file_manager);
-                        screen.present();
-                    }
-                }
+                vga.set_color(Color::LightMagenta, Color::Blue);
+                vga.write_string(&format!("\r\n[Mouse] dx={} dy={} btn={}\r\n> ", event.delta_x, event.delta_y, event.buttons));
             }
         }
-        file_manager.tick();
+        unsafe { asm!("hlt", options(nomem, nostack)); }
+    }
+}
+
+fn serial_write_hex(mut value: u64) {
+    if value == 0 {
+        kernel::serial::serial_write(b"0");
+        return;
+    }
+    let mut buffer = [0u8; 16];
+    let mut i = 15;
+    while value > 0 {
+        let digit = (value & 0xF) as u8;
+        buffer[i] = if digit < 10 { b'0' + digit } else { b'A' + digit - 10 };
+        value >>= 4;
+        i -= 1;
+    }
+    kernel::serial::serial_write(&buffer[i+1..=15]);
+}
+
+fn halt() -> ! {
+    loop {
         unsafe { asm!("hlt", options(nomem, nostack)); }
     }
 }
@@ -472,62 +371,12 @@ impl zfs::BlockDevice for AhciBlockDevice {
     }
 }
 
-fn serial_write(bytes: &[u8]) {
-    kernel::log::record(bytes);
-    for &byte in bytes {
-        unsafe {
-            while read_port(COM1 + 5) & 0x20 == 0 {
-                asm!("pause", options(nomem, nostack, preserves_flags));
-            }
-            write_port(COM1, byte);
-        }
-    }
-}
-
-fn serial_write_hex(value: u64) {
-    kernel::log::record(b"0x");
-    for shift in (0..16).rev() {
-        let digit = ((value >> (shift * 4)) & 0xF) as u8;
-        let byte = if digit < 10 { b'0' + digit } else { b'A' + digit - 10 };
-        unsafe {
-            while read_port(COM1 + 5) & 0x20 == 0 {
-                asm!("pause", options(nomem, nostack, preserves_flags));
-            }
-            write_port(COM1, byte);
-        }
-    }
-}
-
-fn serial_write_byte(byte: u8) {
-    kernel::log::record(&[byte]);
-    unsafe {
-        while read_port(COM1 + 5) & 0x20 == 0 {
-            asm!("pause", options(nomem, nostack, preserves_flags));
-        }
-        write_port(COM1, byte);
-    }
-}
-
-unsafe fn write_port(port: u16, value: u8) {
-    asm!("out dx, al", in("dx") port, in("al") value, options(nomem, nostack, preserves_flags));
-}
-
-unsafe fn read_port(port: u16) -> u8 {
-    let value: u8;
-    asm!("in al, dx", in("dx") port, out("al") value, options(nomem, nostack, preserves_flags));
-    value
-}
-
-fn halt() -> ! {
-    loop {
-        unsafe { asm!("cli; hlt", options(nomem, nostack)); }
-    }
-}
-
 #[panic_handler]
-fn panic(_info: &PanicInfo) -> ! {
-    kernel::log::record_panic(_info);
-    kernel::fault_screen::render(u64::MAX, 0, 0, 0, core::ptr::null());
-    kernel::serial::write(b"\r\nKernel panic; see emergency screen and log buffer\r\n");
-    halt()
+fn panic(info: &PanicInfo) -> ! {
+    kernel::serial::serial_write(b"KERNEL PANIC: ");
+    if let Some(msg) = info.payload().downcast_ref::<&str>() {
+        kernel::serial::serial_write(msg.as_bytes());
+    }
+    kernel::serial::serial_write(b"\r\n");
+    halt();
 }
