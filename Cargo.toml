@@ -1,4 +1,4 @@
-# NebulaOS - A hobby operating system
+# NebulaOS - A hobby operating system in Rust
 # Copyright (C) 2026 NebulaJapanese-1221 <nebulajapanese@gmail.com>
 #
 # This program is free software: you can redistribute it and/or modify
@@ -27,11 +27,28 @@ bench = false
 
 [profile.dev]
 panic = "abort"
+debug = true
 
 [profile.release]
 panic = "abort"
 lto = true
 codegen-units = 1
+opt-level = "z"
 
 [dependencies]
+bootloader = { version = "0.12", features = ["map_physical_memory"] }
+x86_64 = "0.16"
+volatile = "0.4"
+spin = "0.9"
 heapless = { version = "0.8", default-features = false }
+bitflags = "2.0"
+bit_field = "0.10"
+acpi = { version = "0.3", features = ["alloc"] }
+pci = "0.3"
+alloc = { version = "0.1", features = ["alloc"] }
+
+[target.'cfg(all(target_arch = "x86_64", target_os = "none"))'.dependencies]
+compiler_builtins = { version = "0.1", features = ["mem"] }
+
+[workspace]
+members = ["src/kernel", "src/memory", "src/drivers", "src/arch", "src/lib"]
