@@ -45,10 +45,11 @@ bitflags = "2.0"
 bit_field = "0.10"
 acpi = { version = "0.3", features = ["alloc"] }
 pci = "0.3"
-alloc = { version = "0.1", features = ["alloc"] }
+lazy_static = "1.4"
+linked_list_allocator = "0.11"
+crossbeam-queue = "0.3"
+futures-util = "0.3"
 
 [target.'cfg(all(target_arch = "x86_64", target_os = "none"))'.dependencies]
 compiler_builtins = { version = "0.1", features = ["mem"] }
 
-[workspace]
-members = ["src/kernel", "src/memory", "src/drivers", "src/arch", "src/lib"]

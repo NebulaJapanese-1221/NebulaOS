@@ -1,0 +1,9 @@
+[build]
+target = "x86_64-nebulaos.json"
+
+[target.x86_64-nebulaos]
+runner = "qemu-system-x86_64 -drive format=raw,file={{.}} -serial stdio -display none"
+
+[unstable]
+build-std = ["core", "compiler_builtins", "alloc"]
+build-std-features = ["compiler-builtins-mem"]
