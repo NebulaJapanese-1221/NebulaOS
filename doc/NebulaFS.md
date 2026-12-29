@@ -1,6 +1,6 @@
-## **ParvaFS**
+## **NebulaFS**
 
-**ParvaFS is the official file system of ParvaOS.** This guide explains how ParvaFS organizes and manages data on disk, covering its design decisions, data structures, and core operations.
+**NebulaFS is the official file system of NebulaOS.** This guide explains how NebulaFS organizes and manages data on disk, covering its design decisions, data structures, and core operations.
 
 ---
 
@@ -16,14 +16,14 @@ A file system organizes storage into structured blocks. Key concepts:
 
 ---
 
-## **ParvaFS Layout on Disk**
+## **NebulaFS Layout on Disk**
 
-ParvaFS divides the disk into several logical regions:
+NebulaFS divides the disk into several logical regions:
 
 1. **Reserved Region**: First block (before superblock), reserved for boot code or other uses.
 2. **Superblock (512 bytes)**
 
-   * Contains the magic signature `"PARVA FS"` followed by padding zeros.
+   * Contains the magic signature `"NEBULA FS"` followed by padding zeros.
    * Written at a fixed address: `SUPERBLOCK_ADDR = (1 << 20) / 512`.
 3. **Bitmap Region**
 
@@ -124,7 +124,7 @@ ParvaFS divides the disk into several logical regions:
 
 ### **Mounting**
 
-* `init()`: probe ATA buses/disks for the ParvaFS magic in superblock; if found, call `mount(bus,dsk)`.
+* `init()`: probe ATA buses/disks for the NebulaFS magic in superblock; if found, call `mount(bus,dsk)`.
 * `mount(bus, dsk)`: set the global `BLOCK_DEVICE` to enable all FS calls.
 
 ### **Formatting**
@@ -168,4 +168,4 @@ ParvaFS divides the disk into several logical regions:
 
 ### **Acknowledgements**
 
-Some aspects of ParvaFS were inspired by the [moros](https://github.com/vinc/moros) project.
+Some aspects of NebulaFS were inspired by the [moros](https://github.com/vinc/moros) project.

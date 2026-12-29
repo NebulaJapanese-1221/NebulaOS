@@ -2,14 +2,14 @@
 
 ## 0.1.0 (2025-07-22)
 - **Removed `hello` command**: the terminal window isn't very high so every space counts, so I removed this test command, even though it's a historical command.
-- **Added `neofetch` command**: a toy command to just flex that you use ParvaOS btw!
+- **Added `neofetch` command**: a toy command to just flex that you use NebulaOS btw!
 
 ## 0.0.4 (2025-05-18)
 - **Processes**: added the ability to create multiple processes inside the OS
 - **Added PIT support**: PIT is a Programmable Interval Timer, like a clock simulation
 - **Added ATA driver**: this will be useful to save data permanently on a disk image
-- **Implemented ParvaFS**: in ParvaOS I have implemented a file system created specifically for this project called ParvaFS
-- **Added `install` command**: useful to format the .img file with the ParvaFS file system
+- **Implemented NebulaFS**: in NebulaOS I have implemented a file system created specifically for this project called NebulaFS
+- **Added `install` command**: useful to format the .img file with the NebulaFS file system
 - **Added `crfile` and `list` commands**: useful to create a file with a give name and have a list of all existing files
 - **Added `read` command**: needed to read the text content of a file
 - **Added `edit` command**: needed to edit (more precisely overwrite) the content of a file
@@ -40,4 +40,4 @@
 - Added `help` and `info` commands
 
 ## 0.0.0 (2025-04-24)
-- Started ParvaOS project
+- Started NebulaOS project

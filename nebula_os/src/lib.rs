@@ -16,7 +16,7 @@ pub mod gdt;
 pub mod memory;
 pub mod allocator;
 pub mod window_manager;
-pub mod parva_fs;
+pub mod nebula_fs;
 pub mod process;
 pub mod time;
 pub mod ata;
@@ -33,7 +33,7 @@ pub fn init(boot_info: &'static BootInfo) {
     keyboard::init();
     memory::init(boot_info);
     ata::init();
-    parva_fs::ParvaFS::init();
+    nebula_fs::NebulaFS::init();
 }
 
 #[alloc_error_handler]

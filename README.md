@@ -1,8 +1,8 @@
-# ParvaOS *(v. 0.1.0)*
+# NebulaOS *(v. 0.1.0)*
 
 ![Main Image](doc/images/0_1_0.png "Main Image") 
 
-**ParvaOS** is an operating system written from scratch in Rust by Francesco Giannice. It is capable of running on all 64-bit x86 architecture computers with BIOS and has been found to run on QEMU as a virtual machine emulator.
+**NebulaOS** is an operating system written from scratch in Rust by Francesco Giannice. It is capable of running on all 64-bit x86 architecture computers with BIOS and has been found to run on QEMU as a virtual machine emulator.
 
 ## Features
 
@@ -15,7 +15,7 @@
 - Basic shell
 - Time management (PIT-based system)
 - Driver ATA PIO Mode (Programmed Input/Output)
-- Custom File System ([ParvaFS](doc/ParvaFS.md))
+- Custom File System ([NebulaFS](doc/NebulaFS.md))
 - Ability to save files on disk
 - Graphical User Interface (GUI)
 
@@ -23,25 +23,25 @@
 
 Documentation is available in [doc](doc/Commands.md)/ folder
 
-## How to run ParvaOS?
+## How to run NebulaOS?
 
-To use ParvaOS you can just download the `ParvaOS.img` file from the release section in GitHub, and then use it on real hardware or just on a virtual machine (I've tested that on QEMU everything works).
+To use NebulaOS you can just download the `NebulaOS.img` file from the release section in GitHub, and then use it on real hardware or just on a virtual machine (I've tested that on QEMU everything works).
 
 If you don't want to just download the image file and you'd like to compile everything from scratch, see the section below...
 
-## How to compile ParvaOS' code?
+## How to compile NebulaOS' code?
 
 As I said you can just download the release image file of the operating system. But if otherwise you want to compile the whole project on your local machine, follow these instructions:
 
 1. **Install Rust:**
 
-   Rust is required to compile ParvaOS. You can download it from [rust-lang.org](https://www.rust-lang.org/).
+   Rust is required to compile NebulaOS. You can download it from [rust-lang.org](https://www.rust-lang.org/).
 
 2. **Clone the repo:**
 
     ```
-    git clone https://github.com/gianndev/ParvaOS.git
-    cd ParvaOS
+    git clone https://github.com/gianndev/NebulaOS.git
+    cd NebulaOS
     ```
 
 3. **Install the needed crates**
@@ -58,7 +58,7 @@ As I said you can just download the release image file of the operating system. 
     make image
     ```
 
-5. **Run ParvaOS:**
+5. **Run NebulaOS:**
     
     Once the image file is created, you can run it with QEMU typing in the terminal
 
@@ -70,7 +70,7 @@ As I said you can just download the release image file of the operating system. 
 
 ## Version
 
-The current latest version of ParvaOS is **0.1.0**
+The current latest version of NebulaOS is **0.1.0**
 
 ## Acknowledgments:
 * A special thanks to Phil-Opp's [blog](https://os.phil-opp.com/) 

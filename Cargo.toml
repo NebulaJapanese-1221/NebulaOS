@@ -2,4 +2,4 @@ cargo-features = ["resolver"]
 
 [workspace]
 resolver = "2"
-members = ["parva_os"]
+members = ["nebula_os"]

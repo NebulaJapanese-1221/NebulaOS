@@ -5,7 +5,7 @@ use x86_64::instructions::hlt;
 use crate::{
     vga::{Color, ColorCode, ScreenChar, BUFFER_HEIGHT, BUFFER_WIDTH}, 
     interrupts::INPUT_QUEUE, 
-    parva_fs::ParvaFS::{Dir, FileType, File}
+    nebula_fs::NebulaFS::{Dir, FileType, File}
 };
 
 const DESKTOP_BG: Color = Color::LightBlue;
@@ -453,7 +453,7 @@ fn handle_input(window: &mut Window, ch: u8) {
 
             // Handle other commands
             let response = if command == "version" {
-                "ParvaOS version 0.1.0"
+                "NebulaOS version 0.1.0"
             } else if command == "clear" {
                 // Reset terminal content to initial state
                 window.contents = vec![
@@ -476,8 +476,8 @@ fn handle_input(window: &mut Window, ch: u8) {
                 crate::exit_qemu(crate::QemuExitCode::Success);
                 crate::hlt_loop();
             } else if command == "install" {
-                crate::parva_fs::ParvaFS::format(0, 0);
-                "ParvaFS formatted successfully"
+                crate::nebula_fs::NebulaFS::format(0, 0);
+                "NebulaFS formatted successfully"
             } else if command == "neofetch" {
                 // ASCII art: big “P” in a circle
                 let art = r"
@@ -509,9 +509,9 @@ dMM      NM+-oooodMMN      hMd
                  crfile   | create file\n\
                  edit     | edit (overwrite) file\n\
                  help     | list of commands\n\
-                 install  | format ParvaFS\n\
+                 install  | format NebulaFS\n\
                  list     | list files in root\n\
-                 neofetch | to flex that you use ParvaOS btw\n\
+                 neofetch | to flex that you use NebulaOS btw\n\
                  read     | read file\n\
                  reboot   | restart system\n\
                  shutdown | power off system\n\

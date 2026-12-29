@@ -1,6 +1,6 @@
-# Contributing to ParvaOS
+# Contributing to NebulaOS
 
-First off, thank you for taking the time to contribute to ParvaOS! Contributions of all kinds are welcome — whether it's a bug report, feature suggestion, code improvement, or documentation fix.
+First off, thank you for taking the time to contribute to NebulaOS! Contributions of all kinds are welcome — whether it's a bug report, feature suggestion, code improvement, or documentation fix.
 
 ## Getting Started
 

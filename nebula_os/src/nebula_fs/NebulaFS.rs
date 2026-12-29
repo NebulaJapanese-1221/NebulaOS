@@ -1,4 +1,4 @@
-// ParvaFS: A simple file system implementation for ParvaOS using ATA block device
+// NebulaFS: A simple file system implementation for NebulaOS using ATA block device
 
 use alloc::{borrow::ToOwned, format};
 use alloc::string::String;
@@ -14,8 +14,8 @@ lazy_static! {
     pub static ref BLOCK_DEVICE: Mutex<Option<BlockDevice>> = Mutex::new(None);
 }
 
-// Magic signature for identifying a ParvaFS-formatted disk
-const MAGIC: &'static str = "PARVA FS";
+// Magic signature for identifying a NebulaFS-formatted disk
+const MAGIC: &'static str = "NEBULA FS";
 
 // FileType enumeration: distinguishes directories from regular files
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -714,7 +714,7 @@ pub fn init() {
             ata::read(bus, dsk, SUPERBLOCK_ADDR, &mut buf);
             if let Ok(header) = String::from_utf8(buf[0..8].to_vec()) {
                 if header == MAGIC {
-                    println!("ParvaFS Superblock found in ATA {}:{}\n", bus, dsk);
+                    println!("NebulaFS Superblock found in ATA {}:{}\n", bus, dsk);
                     mount(bus, dsk);
                 }
             }
