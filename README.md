@@ -1,6 +1,5 @@
-# NebulaOS *(v. 0.1.0)*
+# NebulaOS *(v. 0.0.1)*
 
-![Main Image](doc/images/0_1_0.png "Main Image") 
 
 **NebulaOS** is an operating system written from scratch in Rust by NebulaJapanese-1221. It is capable of running on all 64-bit x86 architecture computers with BIOS and has been found to run on QEMU as a virtual machine emulator.
 It is a fork of ParvaOS by Francesco Giannice
@@ -71,7 +70,7 @@ As I said you can just download the release image file of the operating system. 
 
 ## Version
 
-The current latest version of NebulaOS is **0.1.0**
+The current latest version of NebulaOS is **0.0.1**
 
 ## Acknowledgments:
 * A special thanks to Phil-Opp's [blog](https://os.phil-opp.com/) 

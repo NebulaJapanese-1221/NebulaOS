@@ -65,7 +65,7 @@ dependencies = [
 
 [[package]]
 name = "nebula_os"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "bit_field 0.10.1",
  "bootloader",

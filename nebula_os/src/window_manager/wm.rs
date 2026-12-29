@@ -453,7 +453,7 @@ fn handle_input(window: &mut Window, ch: u8) {
 
             // Handle other commands
             let response = if command == "version" {
-                "NebulaOS version 0.1.0"
+                "NebulaOS version 0.0.1"
             } else if command == "clear" {
                 // Reset terminal content to initial state
                 window.contents = vec![
