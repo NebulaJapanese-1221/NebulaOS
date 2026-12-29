@@ -2,7 +2,7 @@
 name = "nebula_os"
 description = "NebulaOS is an Operating System created completely in Rust 🦀"
 version = "0.1.0"
-authors = ["Francesco Giannice <giannice.developer@gmail.com>", "gianndev"]
+authors = ["Francesco Giannice <giannice.developer@gmail.com>", "gianndev", "NebulaJapanese-1221 <nebulajapanese@gmail.com>"]
 edition = "2018"
 readme = "README.md"
 license = "GPL-3.0-only"
