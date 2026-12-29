@@ -2,7 +2,7 @@
 
 ![Main Image](doc/images/0_1_0.png "Main Image") 
 
-**NebulaOS** is an operating system written from scratch in Rust by Francesco Giannice. It is capable of running on all 64-bit x86 architecture computers with BIOS and has been found to run on QEMU as a virtual machine emulator.
+**NebulaOS** is an operating system written from scratch in Rust by NebulaJapanese-1221 (Based on ParvaOS by Francesco Giannice or gianndev). It is capable of running on all 64-bit x86 architecture computers with BIOS and has been found to run on QEMU as a virtual machine emulator.
 
 ## Features
 
@@ -74,7 +74,7 @@ The current latest version of NebulaOS is **0.1.0**
 
 ## Acknowledgments:
 * A special thanks to Phil-Opp's [blog](https://os.phil-opp.com/) 
-
+Francesco Giannice (ParvaOS developer)
 ## License
 
 This project is licensed under the terms of the GNU General Public License v3.0 only (GPL-3.0-only).  
