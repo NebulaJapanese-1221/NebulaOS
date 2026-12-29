@@ -479,21 +479,18 @@ fn handle_input(window: &mut Window, ch: u8) {
                 crate::nebula_fs::NebulaFS::format(0, 0);
                 "NebulaFS formatted successfully"
             } else if command == "neofetch" {
-                // ASCII art: big “P” in a circle
+                // ASCII art: big "N" in a circle
                 let art = r"
-      dMMMMMMMMMMMMMhMd
-     dMM              hMd
-    dMM  NMMNNNMMdyo   hMd
-   dMM   NM+   oomMMN   hMd
-  dMM    NM+     `oMN    hMd
- dMM     NM+     `oMN     hMd
-dMM      NM+-oooodMMN      hMd
- dMM     NM+/MMMMdhs      hMd
-  dMM    NM+             hMd
-   dMM   NM+            hMd
-    dMM  NM+           hMd
-     dMM              hMd
-      dMMMMMMMMMMMMMMhMd
+      NNNNNNN
+     N
+    N  N
+   N    N
+  N      N
+  N        N
+ N          N
+  N        N
+   N      N
+    N    N
                     ";
                 for line in art.lines() {
                     add_output_line(window, line);
