@@ -3,3 +3,9 @@ cargo-features = ["resolver"]
 [workspace]
 resolver = "2"
 members = ["nebula_os"]
+
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"

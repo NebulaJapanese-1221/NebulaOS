@@ -36,7 +36,7 @@ fn default_handler() {
 
 macro_rules! irq_handler {
     ($handler:ident, $irq:expr) => {
-        pub extern "x86-interrupt" fn $handler(_stack_frame: &mut InterruptStackFrame) {
+        pub extern "x86-interrupt" fn $handler(_stack_frame: InterruptStackFrame) {
             let handlers = IRQ_HANDLERS.lock();
             handlers[$irq]();
             send_eoi(interrupt_index($irq));
@@ -66,26 +66,26 @@ lazy_static! {
 
     static ref IDT: InterruptDescriptorTable = {
         let mut idt = InterruptDescriptorTable::new();
-        idt.breakpoint.set_handler_fn(breakpoint_handler);
+        idt.breakpoint.set_handler_fn(breakpoint_handler as extern "x86-interrupt" fn(InterruptStackFrame));
         unsafe {
-            idt.double_fault.set_handler_fn(double_fault_handler).set_stack_index(crate::gdt::DOUBLE_FAULT_IST_INDEX);
+            idt.double_fault.set_handler_fn(double_fault_handler as extern "x86-interrupt" fn(InterruptStackFrame, u64) -> !).set_stack_index(crate::gdt::DOUBLE_FAULT_IST_INDEX);
         }
-        idt[interrupt_index(0) as usize].set_handler_fn(irq0_handler);
-        idt[interrupt_index(1) as usize].set_handler_fn(irq1_handler);
-        idt[interrupt_index(2) as usize].set_handler_fn(irq2_handler);
-        idt[interrupt_index(3) as usize].set_handler_fn(irq3_handler);
-        idt[interrupt_index(4) as usize].set_handler_fn(irq4_handler);
-        idt[interrupt_index(5) as usize].set_handler_fn(irq5_handler);
-        idt[interrupt_index(6) as usize].set_handler_fn(irq6_handler);
-        idt[interrupt_index(7) as usize].set_handler_fn(irq7_handler);
-        idt[interrupt_index(8) as usize].set_handler_fn(irq8_handler);
-        idt[interrupt_index(9) as usize].set_handler_fn(irq9_handler);
-        idt[interrupt_index(10) as usize].set_handler_fn(irq10_handler);
-        idt[interrupt_index(11) as usize].set_handler_fn(irq11_handler);
-        idt[interrupt_index(12) as usize].set_handler_fn(irq12_handler);
-        idt[interrupt_index(13) as usize].set_handler_fn(irq13_handler);
-        idt[interrupt_index(14) as usize].set_handler_fn(irq14_handler);
-        idt[interrupt_index(15) as usize].set_handler_fn(irq15_handler);
+        idt[interrupt_index(0) as usize].set_handler_fn(irq0_handler as extern "x86-interrupt" fn(InterruptStackFrame));
+        idt[interrupt_index(1) as usize].set_handler_fn(irq1_handler as extern "x86-interrupt" fn(InterruptStackFrame));
+        idt[interrupt_index(2) as usize].set_handler_fn(irq2_handler as extern "x86-interrupt" fn(InterruptStackFrame));
+        idt[interrupt_index(3) as usize].set_handler_fn(irq3_handler as extern "x86-interrupt" fn(InterruptStackFrame));
+        idt[interrupt_index(4) as usize].set_handler_fn(irq4_handler as extern "x86-interrupt" fn(InterruptStackFrame));
+        idt[interrupt_index(5) as usize].set_handler_fn(irq5_handler as extern "x86-interrupt" fn(InterruptStackFrame));
+        idt[interrupt_index(6) as usize].set_handler_fn(irq6_handler as extern "x86-interrupt" fn(InterruptStackFrame));
+        idt[interrupt_index(7) as usize].set_handler_fn(irq7_handler as extern "x86-interrupt" fn(InterruptStackFrame));
+        idt[interrupt_index(8) as usize].set_handler_fn(irq8_handler as extern "x86-interrupt" fn(InterruptStackFrame));
+        idt[interrupt_index(9) as usize].set_handler_fn(irq9_handler as extern "x86-interrupt" fn(InterruptStackFrame));
+        idt[interrupt_index(10) as usize].set_handler_fn(irq10_handler as extern "x86-interrupt" fn(InterruptStackFrame));
+        idt[interrupt_index(11) as usize].set_handler_fn(irq11_handler as extern "x86-interrupt" fn(InterruptStackFrame));
+        idt[interrupt_index(12) as usize].set_handler_fn(irq12_handler as extern "x86-interrupt" fn(InterruptStackFrame));
+        idt[interrupt_index(13) as usize].set_handler_fn(irq13_handler as extern "x86-interrupt" fn(InterruptStackFrame));
+        idt[interrupt_index(14) as usize].set_handler_fn(irq14_handler as extern "x86-interrupt" fn(InterruptStackFrame));
+        idt[interrupt_index(15) as usize].set_handler_fn(irq15_handler as extern "x86-interrupt" fn(InterruptStackFrame));
         idt
     };
 }
@@ -104,7 +104,7 @@ pub fn set_irq_handler(irq: u8, handler: fn()) {
 }
 
 pub fn set_irq_mask(irq: u8) {
-    let port: Port<u8> = Port::new(if irq < 8 { PIC1 as u8 } else { PIC2 as u8 });
+    let mut port: Port<u8> = Port::new(if irq < 8 { PIC1 } else { PIC2 });
     unsafe {
         let value = port.read() | (1 << (if irq < 8 { irq } else { irq - 8 }));
         port.write(value);
@@ -112,17 +112,17 @@ pub fn set_irq_mask(irq: u8) {
 }
 
 pub fn clear_irq_mask(irq: u8) {
-    let port: Port<u8> = Port::new(if irq < 8 { PIC1 as u8 } else { PIC2 as u8 });
+    let mut port: Port<u8> = Port::new(if irq < 8 { PIC1 } else { PIC2 });
     unsafe {
         let value = port.read() & !(1 << if irq < 8 { irq } else { irq - 8 });
         port.write(value);
     }
 }
 
-extern "x86-interrupt" fn breakpoint_handler(stack_frame: &mut InterruptStackFrame) {
-    print!("EXCEPTION: BREAKPOINT\n{:#?}\n", stack_frame);
+extern "x86-interrupt" fn breakpoint_handler(_stack_frame: InterruptStackFrame) {
+    print!("EXCEPTION: BREAKPOINT\n");
 }
 
-extern "x86-interrupt" fn double_fault_handler(stack_frame: &mut InterruptStackFrame, _error_code: u64) -> ! {
-    panic!("EXCEPTION: DOUBLE FAULT\n{:#?}", stack_frame);
+extern "x86-interrupt" fn double_fault_handler(_stack_frame: InterruptStackFrame, _error_code: u64) -> ! {
+    panic!("EXCEPTION: DOUBLE FAULT");
 }

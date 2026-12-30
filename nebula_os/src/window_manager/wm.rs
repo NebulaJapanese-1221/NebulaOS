@@ -252,8 +252,8 @@ impl Mouse {
             use x86_64::instructions::port::Port;
             let mut cmd_port = Port::new(0x64);
             let mut data_port = Port::new(0x60);
-            cmd_port.write(0xD4);
-            data_port.write(0xD6);
+            cmd_port.write(0xD4u8);
+            data_port.write(0xD6u8);
         }
     }
 
@@ -262,21 +262,12 @@ impl Mouse {
     pub fn poll(&mut self) {
         unsafe {
             use x86_64::instructions::port::Port;
-            let mut data_port = Port::new(0x60);
+            let mut data_port: Port<u8> = Port::new(0x60);
             // Read the first byte of a packet
-            let b1 = match data_port.read() {
-                Ok(b) => b,
-                Err(_) => return, // no packet available
-            };
+            let b1 = data_port.read();
             // Read the second and third bytes
-            let b2 = match data_port.read() {
-                Ok(b) => b,
-                Err(_) => return,
-            };
-            let b3 = match data_port.read() {
-                Ok(b) => b,
-                Err(_) => return,
-            };
+            let b2 = data_port.read();
+            let b3 = data_port.read();
             // b1: bits 0-2 = X movement, bits 3-5 = Y movement, bit 6 = left button
             // b2: bits 0-3 = X movement high, bits 4-7 = Y movement high
             // b3: bits 0-2 = button state (bit 0 = left, bit 1 = right, bit 2 = middle)

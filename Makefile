@@ -7,7 +7,7 @@ all: clean image run
 .PHONY: setup clean image run
 .EXPORT_ALL_VARIABLES:
 
-bin = target/x86_64-nebula_os/release/nebula_os
+bin = target/release/nebula_os
 img = NebulaOS.img
 
 $(img):
@@ -15,7 +15,7 @@ $(img):
 
 image: $(img)
 	touch nebula_os/src/lib.rs
-	cargo build --release
+	cargo rustc --release -p nebula_os --bin nebula_os -- -C link-arg=-nostartfiles
 	dd conv=notrunc if=$(bin) of=$(img)
 
 opts = -m 32 -cpu max -hda $(img)

@@ -102,7 +102,7 @@ fn handle_input(window: &mut Window, ch: u8) {
             if let Some(&cmd) = parts.get(0) {
                 if cmd == "snap" {
                     if let Some(dir) = parts.get(1) {
-                        match dir {
+                        match *dir {
                             "left" => {
                                 window.x_pos = 0;
                                 window.y_pos = 0;
