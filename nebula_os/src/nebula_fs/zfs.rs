@@ -8,7 +8,10 @@ use bit_field::BitField;
 use lazy_static::lazy_static;
 use spin::Mutex;
 
-use crate::{ata, println, process};
+use crate::println;
+use core::fmt::Write;
+use crate::ata;
+use crate::process;
 
 // Global optional block device handle protected by a Mutex
 lazy_static! {

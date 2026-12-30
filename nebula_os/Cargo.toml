@@ -18,8 +18,6 @@ vga = []
 qwerty = []
 
 [dependencies]
-bootloader = { version = "0.9", features = ["map_physical_memory"]}
-multiboot2 = "0.26.1"
 volatile = "0.2.6"
 spin = "0.7.0"
 x86_64 = { version = "0.14.13", default-features = false, features = ["inline_asm", "abi_x86_interrupt"] }
@@ -27,7 +25,6 @@ uart_16550 = "0.2.7"
 pc-keyboard = "0.5.1"
 linked_list_allocator = { version = "0.10.6", features = ["use_spin"] }
 bit_field = "0.10.0"
-vte = "0.8.0"
 lazy_static = { version = "1.4.0", features = ["spin_no_std"] }
 
 [profile.dev]

@@ -1,42 +1,37 @@
-ENTRY(_start)
+ENTRY(stage2_start)
 
 SECTIONS
 {
-    /* Multiboot2 header MUST be within the first 8KB of the file
-       so that GRUB can find it during boot */
-    . = 0x1000;
+    /* Stage 2 starts right after boot sector (0x7E00) */
+    . = 0x7E00;
 
-    .multiboot2_header : ALIGN(1)
-    {
-        *(.multiboot2_header)
-    }
+    __stage2_start = .;
 
-    /* Pad to 1M boundary for kernel code */
-    . = 0x100000;
-
-    .text : ALIGN(4K)
+    .text : ALIGN(1)
     {
         *(.text)
         *(.text.*)
     }
 
-    .rodata : ALIGN(4K)
+    .rodata : ALIGN(1)
     {
         *(.rodata)
         *(.rodata.*)
     }
 
-    .data : ALIGN(4K)
+    .data : ALIGN(1)
     {
         *(.data)
         *(.data.*)
     }
 
-    .bss : ALIGN(4K)
+    .bss : ALIGN(1)
     {
         *(.bss)
         *(COMMON)
     }
+
+    __stage2_end = .;
 
     /DISCARD/ : {
         *(.eh_frame)
