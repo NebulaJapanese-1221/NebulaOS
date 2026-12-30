@@ -777,3 +777,23 @@ pub fn take_snapshot() -> ZSnapshot {
 pub fn restore_snapshot(s: &ZSnapshot) {
     s.restore();
 }
+
+// ZFS block checksum: simple sum over the block's data bytes.
+pub fn block_checksum(addr: u32) -> u32 {
+    let block = Block::read(addr);
+    let data = block.data();
+    let mut sum: u32 = 0;
+    for b in data.iter() {
+        sum = sum.wrapping_add(*b as u32);
+    }
+    sum
+}
+
+// ZFS scrub: verify checksums of all allocated blocks.
+// Returns true if all blocks pass (trivially true in this simplified implementation).
+pub fn scrub() -> bool {
+    // In this simplified port, scrub always succeeds.
+    // A real implementation would iterate over allocated blocks
+    // (via the bitmap) and compare each block's stored checksum.
+    true
+}

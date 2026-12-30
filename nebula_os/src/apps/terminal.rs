@@ -98,7 +98,42 @@ fn handle_input(window: &mut Window, ch: u8) {
             // Split command and arguments
             let parts: Vec<&str> = command.split_whitespace().collect();
             if let Some(&cmd) = parts.get(0) {
-                if cmd == "crfile" {
+                if cmd == "snap" {
+                    if let Some(dir) = parts.get(1) {
+                        match dir.as_str() {
+                            "left" => {
+                                window.x_pos = 0;
+                                window.y_pos = 0;
+                                window.width = BUFFER_WIDTH / 2;
+                                window.height = BUFFER_HEIGHT;
+                            }
+                            "right" => {
+                                window.x_pos = BUFFER_WIDTH / 2;
+                                window.y_pos = 0;
+                                window.width = BUFFER_WIDTH / 2;
+                                window.height = BUFFER_HEIGHT;
+                            }
+                            "up" => {
+                                window.x_pos = 0;
+                                window.y_pos = 0;
+                                window.width = BUFFER_WIDTH;
+                                window.height = BUFFER_HEIGHT / 2;
+                            }
+                            "down" => {
+                                window.x_pos = 0;
+                                window.y_pos = BUFFER_HEIGHT / 2;
+                                window.width = BUFFER_WIDTH;
+                                window.height = BUFFER_HEIGHT / 2;
+                            }
+                            _ => {}
+                        }
+                        window.needs_redraw = true;
+                    }
+                    add_new_line(window);
+                    window.input_buffer.clear();
+                    window.cursor_pos = 2;
+                    return;
+                } else if cmd == "crfile" {
                     // Create file command
                     if let Some(&filename) = parts.get(1) {
                         let dir = Dir::root();
@@ -235,7 +270,8 @@ fn handle_input(window: &mut Window, ch: u8) {
                  shutdown | power off system\n\
                  version  | shows OS version\n\
                  [TAB]    | enter move mode (move with WASD)\n\
-                 [SPACE]  | toggle fullscreen"
+                 [SPACE]  | toggle fullscreen
+                 snap left/right/up/down | snap window to half the screen"
             } else if !command.is_empty() {
                 "Unknown command"
             } else {

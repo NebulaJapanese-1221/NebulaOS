@@ -7,7 +7,7 @@ all: clean image run
 .PHONY: setup clean image run
 .EXPORT_ALL_VARIABLES:
 
-bin = target/x86_64-nebula_os/release/bootimage-nebula_os.bin
+bin = target/x86_64-nebula_os/release/nebula_os
 img = NebulaOS.img
 
 $(img):
@@ -15,13 +15,16 @@ $(img):
 
 image: $(img)
 	touch nebula_os/src/lib.rs
-	cargo bootimage --release
+	cargo build --release
 	dd conv=notrunc if=$(bin) of=$(img)
 
 opts = -m 32 -cpu max -hda $(img)
 
 run:
 	qemu-system-x86_64 $(opts)
+
+grub:
+	grub-mkrescue --target=i386-pc --sqp --debug --compress --drive-directory=. --image-directory=. grub/ target/x86_64-nebula_os/release/nebula_os.bin NebulaOS-grub.img
 
 clean:
 	rm $(img)

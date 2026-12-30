@@ -241,20 +241,56 @@ pub struct Mouse {
 
 impl Mouse {
     pub fn new() -> Self {
-        Mouse { x: 0, y: 0, left: false, old_x: 0, old_y: 0, dragging: false }
+        let mut m = Mouse { x: 0, y: 0, left: false, old_x: 0, old_y: 0, dragging: false };
+        m.enable_mouse();
+        m
     }
 
-    // Poll mouse state (simplified: attempts to read from the PS/2 mouse ports)
+    // Enable the PS/2 mouse (command 0xD4 on port 0x64, then 0xD6 on port 0x60)
+    fn enable_mouse(&mut self) {
+        unsafe {
+            use x86_64::instructions::port::Port;
+            let mut cmd_port = Port::new(0x64);
+            let mut data_port = Port::new(0x60);
+            cmd_port.write(0xD4);
+            data_port.write(0xD6);
+        }
+    }
+
+    // Poll for mouse packets and update position/buttons.
+    // Implements the PS/2 3-byte packet format (common mode).
     pub fn poll(&mut self) {
         unsafe {
             use x86_64::instructions::port::Port;
-            // Try to read a mouse data byte from port 0x60
             let mut data_port = Port::new(0x60);
-            if let Ok(b) = data_port.read() {
-                // Very simplified parsing: treat bit 6 as left button, bits 0-2 as X movement
-                self.left = b & 0x40 != 0;
-                // No real position tracking without a full driver; keep position unchanged
-            }
+            // Read the first byte of a packet
+            let b1 = match data_port.read() {
+                Ok(b) => b,
+                Err(_) => return, // no packet available
+            };
+            // Read the second and third bytes
+            let b2 = match data_port.read() {
+                Ok(b) => b,
+                Err(_) => return,
+            };
+            let b3 = match data_port.read() {
+                Ok(b) => b,
+                Err(_) => return,
+            };
+            // b1: bits 0-2 = X movement, bits 3-5 = Y movement, bit 6 = left button
+            // b2: bits 0-3 = X movement high, bits 4-7 = Y movement high
+            // b3: bits 0-2 = button state (bit 0 = left, bit 1 = right, bit 2 = middle)
+            // X movement: sign-extend 13 bits
+            let mut dx: isize = (b1 & 0x07) as isize | ((b2 & 0x0F) as isize) << 3;
+            if dx & 0x1000 != 0 { dx -= 0x2000; }
+            // Y movement: sign-extend 13 bits (inverted)
+            let mut dy: isize = ((b1 >> 3) & 0x07) as isize | (((b2 & 0xF0) >> 4) as isize) << 3;
+            if dy & 0x1000 != 0 { dy -= 0x2000; }
+            // Update position (dx, -dy scaled by 2? typical step is 1 or 2; we use raw)
+            self.x = (self.x as isize + dx).max(0) as usize;
+            self.y = (self.y as isize - dy).max(0) as usize;
+            // Update button states from b3
+            if b3 & 0x01 != 0 { self.left = true; } else { self.left = false; }
         }
     }
 
@@ -401,7 +437,7 @@ pub fn gui() -> ! {
         if left {
             // Find a window whose title bar (y == y_pos + 1) contains the mouse x
             for i in 0..wm.windows().len() {
-                let w = wm.windows()[i];
+                let w = &wm.windows()[i];
                 if my == w.y_pos + 1 && mx >= w.x_pos && mx < w.x_pos + w.width {
                     wm.focus(i);
                     break;
@@ -420,6 +456,11 @@ pub fn gui() -> ! {
         let mut queue = INPUT_QUEUE.lock();
         let had_input = !queue.is_empty();
         while let Some(ch) = queue.pop_front() {
+            if ch == b'\t' {
+                // Cycle window focus on Tab
+                wm.focus_next();
+                continue;
+            }
             if let Some(focused) = wm.get_focused_mut() {
                 handle_input(focused, ch);
             }
