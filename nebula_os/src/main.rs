@@ -8,7 +8,7 @@ extern crate alloc;
 
 use core::panic::PanicInfo;  // We import this to get information about future panics
 use bootloader::{entry_point, BootInfo};
-use nebula_os::{hlt_loop, print, println};
+use nebula_os::{hlt_loop, print, println, window_manager, time};
 
 entry_point!(kernel_main);
 
