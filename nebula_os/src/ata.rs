@@ -1,7 +1,7 @@
 // ATA command codes sent to the drive’s command register
 
 use core::sync::atomic::spin_loop_hint;
-use x86_64::instructions::port::{Port, PortReadOnly, PortWriteOnly};
+use x86_64::instructions::port::{Port, PortRead, PortReadOnly, PortWrite, PortWriteOnly};
 use crate::time;
 use bit_field::BitField;
 use alloc::{string::String, vec::Vec};

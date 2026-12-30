@@ -1,7 +1,7 @@
 use lazy_static::lazy_static;
 use pc_keyboard::{layouts, DecodedKey, HandleControl, KeyCode, Keyboard, ScancodeSet1};
 use spin::Mutex;
-use x86_64::instructions::port::Port;
+use x86_64::instructions::port::{Port, PortRead};
 use crate::interrupts::INPUT_QUEUE;
 use spin::MutexGuard;
 use alloc::collections::vec_deque::VecDeque;

@@ -13,32 +13,32 @@ const DESKTOP_BG: Color = Color::LightBlue;
 type Buffer2D = [[ScreenChar; BUFFER_WIDTH]; BUFFER_HEIGHT];
 
 pub struct Window {
-    contents: Vec<Vec<ScreenChar>>,
-    name: String,
-    x_pos: usize,
-    y_pos: usize,
-    width: usize,
-    height: usize,
-    input_buffer: String,
-    command_history: Vec<String>,
-    current_line: usize,
-    cursor_pos: usize,
-    needs_redraw: bool,
-    move_mode: bool,
-    prev_x: usize,
-    prev_y: usize,
-    is_fullscreen: bool,       
-    original_x: usize,         
-    original_y: usize,         
-    original_width: usize,     
-    original_height: usize,    
-    needs_desktop_redraw: bool,
+    pub contents: Vec<Vec<ScreenChar>>,
+    pub name: String,
+    pub x_pos: usize,
+    pub y_pos: usize,
+    pub width: usize,
+    pub height: usize,
+    pub input_buffer: String,
+    pub command_history: Vec<String>,
+    pub current_line: usize,
+    pub cursor_pos: usize,
+    pub needs_redraw: bool,
+    pub move_mode: bool,
+    pub prev_x: usize,
+    pub prev_y: usize,
+    pub is_fullscreen: bool,       
+    pub original_x: usize,         
+    pub original_y: usize,         
+    pub original_width: usize,     
+    pub original_height: usize,    
+    pub needs_desktop_redraw: bool,
 }
 
 impl Window {
     pub fn new(name: String, x_pos: usize, y_pos: usize, width: usize, height: usize) -> Self {
-        let mut contents = vec![
-            vec![ScreenChar::new(b' ', ColorCode::new(Color::White, Color::Black)); width];
+        let mut contents = alloc::vec![
+            alloc::vec![ScreenChar::new(b' ', ColorCode::new(Color::White, Color::Black)); width];
             height - 1
         ];
         
@@ -499,8 +499,8 @@ fn handle_input(window: &mut Window, ch: u8) {
                     
                     // Reset contents to original size (keep last N lines)
                     let target_lines = window.height - 1;
-                    let mut new_contents = vec![
-                        vec![ScreenChar::new(b' ', ColorCode::new(Color::White, Color::Black)); window.width];
+                    let mut new_contents = alloc::vec![
+                        alloc::vec![ScreenChar::new(b' ', ColorCode::new(Color::White, Color::Black)); window.width];
                         target_lines
                     ];
                     
@@ -541,8 +541,8 @@ fn handle_input(window: &mut Window, ch: u8) {
                     window.is_fullscreen = true;
                     
                     // Expand contents while preserving history
-                    let mut new_contents = vec![
-                        vec![ScreenChar::new(b' ', ColorCode::new(Color::White, Color::Black)); BUFFER_WIDTH];
+                    let mut new_contents = alloc::vec![
+                        alloc::vec![ScreenChar::new(b' ', ColorCode::new(Color::White, Color::Black)); BUFFER_WIDTH];
                         BUFFER_HEIGHT - 1
                     ];
                     
@@ -651,8 +651,8 @@ fn handle_input(window: &mut Window, ch: u8) {
                 "NebulaOS version 0.0.1"
             } else if command == "clear" {
                 // Reset terminal content to initial state
-                window.contents = vec![
-                    vec![ScreenChar::new(b' ', ColorCode::new(Color::White, Color::Black)); window.width];
+                window.contents = alloc::vec![
+                    alloc::vec![ScreenChar::new(b' ', ColorCode::new(Color::White, Color::Black)); window.width];
                     window.height - 1
                 ];
                 
@@ -760,7 +760,7 @@ fn add_new_line(window: &mut Window) {
     if window.current_line >= window.height - 1 {
         // Scroll up
         window.contents.remove(0);
-        window.contents.push(vec![ScreenChar::new(b' ', ColorCode::new(Color::White, Color::Black)); window.width]);
+        window.contents.push(alloc::vec![ScreenChar::new(b' ', ColorCode::new(Color::White, Color::Black)); window.width]);
         window.current_line = window.height - 2;
     }
     
@@ -782,7 +782,7 @@ fn add_output_line(window: &mut Window, text: &str) {
     if window.current_line >= window.height - 1 {
         // Scroll up both contents and maintain current_line position
         window.contents.remove(0);
-        window.contents.push(vec![ScreenChar::new(b' ', ColorCode::new(Color::White, Color::Black)); window.width]);
+        window.contents.push(alloc::vec![ScreenChar::new(b' ', ColorCode::new(Color::White, Color::Black)); window.width]);
         window.current_line = window.height - 2;
     }
 

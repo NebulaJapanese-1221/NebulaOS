@@ -28,7 +28,6 @@ use bootloader::BootInfo;
 pub fn init(boot_info: &'static BootInfo) {
     gdt::init();
     interrupts::init();
-    unsafe { interrupts::PICS.lock().initialize() };
     x86_64::instructions::interrupts::enable();
 
     keyboard::init();

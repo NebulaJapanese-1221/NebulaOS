@@ -1,5 +1,5 @@
 use bootloader::bootinfo::{BootInfo, MemoryMap, MemoryRegionType};
-use x86_64::structures::paging::mapper::MapperAllSizes;
+use x86_64::structures::paging::mapper::{Mapper, MapperAllSizes};
 use x86_64::structures::paging::{FrameAllocator, OffsetPageTable, PageTable, PhysFrame, Size4KiB};
 use x86_64::{PhysAddr, VirtAddr};
 
@@ -28,8 +28,8 @@ pub fn phys_to_virt(addr: PhysAddr) -> VirtAddr {
 }
 
 pub fn virt_to_phys(addr: VirtAddr) -> Option<PhysAddr> {
-    let mapper = unsafe { mapper(VirtAddr::new(PHYS_MEM_OFFSET)) };
-    mapper.translate_addr(addr)
+    let mut mapper = unsafe { mapper(VirtAddr::new(PHYS_MEM_OFFSET)) };
+    mapper.translate(addr)
 }
 
 pub unsafe fn mapper(physical_memory_offset: VirtAddr) -> OffsetPageTable<'static> {

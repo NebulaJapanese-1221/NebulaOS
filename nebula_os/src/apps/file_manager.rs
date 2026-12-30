@@ -1,6 +1,8 @@
 use crate::vga::{Color, ColorCode, ScreenChar};
 use crate::window_manager::wm::Window;
 use crate::nebula_fs::zfs::Dir;
+use alloc::vec::Vec;
+use alloc::borrow::ToOwned;
 
 pub fn create_window() -> Window {
     let mut w = Window::new("File Manager".to_owned(), 5, 20, 60, 12);

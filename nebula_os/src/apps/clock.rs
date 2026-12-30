@@ -2,6 +2,8 @@ use crate::vga::{Color, ColorCode, ScreenChar};
 use crate::window_manager::wm::Window;
 use crate::time;
 use alloc::format;
+use alloc::vec::Vec;
+use alloc::borrow::ToOwned;
 
 pub fn create_window() -> Window {
     let w = Window::new("Clock".to_owned(), 5, 32, 50, 6);
@@ -17,8 +19,8 @@ pub fn update_time(w: &mut Window) {
     let seconds = (t % 60.0) as u64;
     let time_str = format!("{:02}:{:02}:{:02}", hours, minutes, seconds);
     // Clear contents rows
-    w.contents = vec![
-        vec![ScreenChar::new(b' ', ColorCode::new(Color::White, Color::Black)); w.width];
+    w.contents = alloc::vec![
+        alloc::vec![ScreenChar::new(b' ', ColorCode::new(Color::White, Color::Black)); w.width];
         w.height - 1
     ];
     // Write time on first line

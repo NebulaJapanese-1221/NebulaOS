@@ -2,18 +2,22 @@ use crate::print;
 use lazy_static::lazy_static;
 use spin::Mutex;
 use x86_64::instructions::interrupts;
-use x86_64::instructions::port::Port;
+use x86_64::instructions::port::{Port, PortRead, PortWrite};
 use x86_64::structures::idt::{InterruptDescriptorTable, InterruptStackFrame};
-use pic8259_simple::ChainedPics;
 use alloc::collections::VecDeque;
 
 pub const PIC_1_OFFSET: u8 = 32;
 pub const PIC_2_OFFSET: u8 = PIC_1_OFFSET + 8;
 
-pub static PICS: Mutex<ChainedPics> = Mutex::new(unsafe { ChainedPics::new(PIC_1_OFFSET, PIC_2_OFFSET) });
-
 const PIC1: u16 = 0x21;
 const PIC2: u16 = 0xA1;
+
+pub fn send_eoi(irq: u8) {
+    if irq >= 8 {
+        unsafe { Port::new(PIC2).write(0x20u8) };
+    }
+    unsafe { Port::new(PIC1).write(0x20u8) };
+}
 
 lazy_static! {
     // Global keyboard‐scancode queue
@@ -35,7 +39,7 @@ macro_rules! irq_handler {
         pub extern "x86-interrupt" fn $handler(_stack_frame: &mut InterruptStackFrame) {
             let handlers = IRQ_HANDLERS.lock();
             handlers[$irq]();
-            unsafe { PICS.lock().notify_end_of_interrupt(interrupt_index($irq)); }
+            send_eoi(interrupt_index($irq));
         }
     };
 }
@@ -100,7 +104,7 @@ pub fn set_irq_handler(irq: u8, handler: fn()) {
 }
 
 pub fn set_irq_mask(irq: u8) {
-    let mut port: Port<u8> = Port::new(if irq < 8 { PIC1 } else { PIC2 });
+    let port: Port<u8> = Port::new(if irq < 8 { PIC1 as u8 } else { PIC2 as u8 });
     unsafe {
         let value = port.read() | (1 << (if irq < 8 { irq } else { irq - 8 }));
         port.write(value);
@@ -108,7 +112,7 @@ pub fn set_irq_mask(irq: u8) {
 }
 
 pub fn clear_irq_mask(irq: u8) {
-    let mut port: Port<u8> = Port::new(if irq < 8 { PIC1 } else { PIC2 });
+    let port: Port<u8> = Port::new(if irq < 8 { PIC1 as u8 } else { PIC2 as u8 });
     unsafe {
         let value = port.read() & !(1 << if irq < 8 { irq } else { irq - 8 });
         port.write(value);
