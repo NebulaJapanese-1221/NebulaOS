@@ -1,31 +1,43 @@
-ENTRY(start)
+ENTRY(_start)
 
 SECTIONS
 {
-    /* Multiboot2 header must be at the very start of the image */
-    . = 1M;
-    
-    .multiboot2_header : {
+    /* Multiboot2 header MUST be within the first 8KB of the file
+       so that GRUB can find it during boot */
+    . = 0x1000;
+
+    .multiboot2_header : ALIGN(1)
+    {
         *(.multiboot2_header)
     }
-    
-    .text : {
+
+    /* Pad to 1M boundary for kernel code */
+    . = 0x100000;
+
+    .text : ALIGN(4K)
+    {
         *(.text)
+        *(.text.*)
     }
-    
-    .rodata : {
+
+    .rodata : ALIGN(4K)
+    {
         *(.rodata)
+        *(.rodata.*)
     }
-    
-    .data : {
+
+    .data : ALIGN(4K)
+    {
         *(.data)
+        *(.data.*)
     }
-    
-    .bss : {
+
+    .bss : ALIGN(4K)
+    {
         *(.bss)
         *(COMMON)
     }
-    
+
     /DISCARD/ : {
         *(.eh_frame)
         *(.comment)

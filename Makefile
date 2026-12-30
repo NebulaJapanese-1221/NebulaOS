@@ -7,13 +7,19 @@ all: clean image run
 .PHONY: setup clean image run
 .EXPORT_ALL_VARIABLES:
 
-bin = target/x86_64-nebula_os/release/nebula_os
+target = x86_64-nebula_os
+lib = target/$(target)/release/libnebula_os.a
 iso = NebulaOS.iso
 
 $(iso):
-	RUSTFLAGS="-C link-arg=-nostartfiles" cargo build --release --target x86_64-nebula_os.json -Zjson-target-spec
-	cp $(bin) grub/nebula_os.bin
-	grub2-mkrescue -o $(iso) grub/
+	cargo +nightly -Z unstable-options -Z json-target-spec build --release --target $(target).json
+	nasm -f elf64 nebula_os/src/arch/boot.asm -o boot.o
+	ar x $(lib)
+	ld -T nebula_os/src/arch/linker.ld -o kernel.elf boot.o *.o
+	mkdir -p iso/boot/grub
+	cp kernel.elf iso/boot/grub/nebula_os.bin
+	cp grub/grub.cfg iso/boot/grub/grub.cfg
+	grub2-mkrescue -o $(iso) iso/
 
 image: $(iso)
 
@@ -22,11 +28,8 @@ opts = -m 32 -cpu max -cdrom $(iso)
 run:
 	qemu-system-x86_64 $(opts)
 
-grub:
-	grub2-mkrescue --target=i386-pc -o NebulaOS-grub.iso grub/
-
 clean:
-	rm -f $(iso) NebulaOS-grub.iso NebulaOS.img NebulaOS.bin multiboot2_header.bin
+	rm -f $(iso) NebulaOS-grub.iso NebulaOS.img NebulaOS.bin multiboot2_header.bin kernel.elf boot.o *.o iso/boot/grub/nebula_os.bin
 
 setup:
 	rustup default stable
