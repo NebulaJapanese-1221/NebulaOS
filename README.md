@@ -40,7 +40,7 @@ As I said you can just download the release image file of the operating system. 
 2. **Clone the repo:**
 
     ```
-    git clone https://github.com/gianndev/NebulaOS.git
+    git clone https://github.com/NebulaJapanese-1221/NebulaOS.git
     cd NebulaOS
     ```
 
