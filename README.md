@@ -33,40 +33,57 @@ If you don't want to just download the image file and you'd like to compile ever
 
 As I said you can just download the release image file of the operating system. But if otherwise you want to compile the whole project on your local machine, follow these instructions:
 
-1. **Install Rust:**
+### 1. Install system dependencies
 
-   Rust is required to compile NebulaOS. You can download it from [rust-lang.org](https://www.rust-lang.org/).
+NebulaOS requires GRUB and QEMU and NASM to build and run ISO images. Install them on your distribution:
 
-2. **Clone the repo:**
+**Arch Linux:**
+```bash
+sudo pacman -S grub qemu-full nasm
+```
 
-    ```
-    git clone https://github.com/NebulaJapanese-1221/NebulaOS.git
-    cd NebulaOS
-    ```
+**Fedora:**
+```bash
+sudo dnf install grub2-tools qemu nasm
+```
 
-3. **Install the needed crates**
+**Debian / Ubuntu:**
+```bash
+sudo apt install grub-pc-bin nasm grub-common qemu-system-x86
+```
 
-    To build the image of the operating system there are some stuff you need to have installed. Just type the following command (it uses the makefile) for a complete setup
-    ```
-    make setup
-    ```
+### 2. Install Rust:
 
-4. **Compile the Rust code:**
-    
-    To build the image of the operating system you can use the Makefile just typing
-    ```
-    make image
-    ```
+Rust is required to compile NebulaOS. You can download it from [rust-lang.org](https://www.rust-lang.org/).
 
-5. **Run NebulaOS:**
-    
-    Once the image file is created, you can run it with QEMU typing in the terminal
+### 3. Clone the repo:
 
-    ```
-    make run
-    ```
-    
-    Make sure to have QEMU installed
+```bash
+git clone https://github.com/NebulaJapanese-1221/NebulaOS.git
+cd NebulaOS
+```
+
+### 4. Install the needed crates
+
+To build the image of the operating system there are some stuff you need to have installed. Just type the following command (it uses the makefile) for a complete setup:
+```
+make setup
+```
+
+### 5. Compile the Rust code:
+
+To build the ISO image of the operating system you can use the Makefile just typing
+```
+make image
+```
+
+### 6. Run NebulaOS:
+
+Once the ISO image is created, you can run it with QEMU typing in the terminal
+
+```
+make run
+```
 
 ## Version
 

@@ -7,27 +7,26 @@ all: clean image run
 .PHONY: setup clean image run
 .EXPORT_ALL_VARIABLES:
 
-bin = target/release/nebula_os
-img = NebulaOS.img
+bin = target/x86_64-nebula_os/release/nebula_os
+iso = NebulaOS.iso
 
-$(img):
-	qemu-img create $(img) 32M
+$(iso):
+	RUSTFLAGS="-C link-arg=-nostartfiles" cargo build --release --target x86_64-nebula_os.json -Zjson-target-spec
+	cp $(bin) grub/nebula_os.bin
+	grub2-mkrescue -o $(iso) grub/
 
-image: $(img)
-	touch nebula_os/src/lib.rs
-	cargo rustc --release -p nebula_os --bin nebula_os -- -C link-arg=-nostartfiles
-	dd conv=notrunc if=$(bin) of=$(img)
+image: $(iso)
 
-opts = -m 32 -cpu max -hda $(img)
+opts = -m 32 -cpu max -cdrom $(iso)
 
 run:
 	qemu-system-x86_64 $(opts)
 
 grub:
-	grub-mkrescue --target=i386-pc --sqp --debug --compress --drive-directory=. --image-directory=. grub/ target/x86_64-nebula_os/release/nebula_os.bin NebulaOS-grub.img
+	grub2-mkrescue --target=i386-pc -o NebulaOS-grub.iso grub/
 
 clean:
-	rm $(img)
+	rm -f $(iso) NebulaOS-grub.iso NebulaOS.img NebulaOS.bin multiboot2_header.bin
 
 setup:
 	rustup default stable

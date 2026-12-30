@@ -1,3 +1,8 @@
+*.iso
+*.img
+*.bin
 target/
-Cargo.lock
-NebulaOS.img
+*.o
+multiboot2_header.bin
+!nebula_os/src/arch/boot.asm
+!nebula_os/src/arch/linker.ld

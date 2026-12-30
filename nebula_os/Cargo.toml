@@ -7,6 +7,11 @@ edition = "2021"
 readme = "README.md"
 license = "GPL-3.0-only"
 
+[lib]
+name = "nebula_os"
+path = "src/lib.rs"
+crate-type = ["staticlib"]
+
 [features]
 default = ["vga", "qwerty"]
 vga = []
