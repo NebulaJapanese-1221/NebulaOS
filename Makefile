@@ -28,6 +28,6 @@ clean:
 
 setup:
 	rustup default stable
-	cargo install bootimage
+	cargo install bootloader
 	rustup install nightly
 	rustup default nightly
