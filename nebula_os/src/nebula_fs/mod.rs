@@ -1,1 +1,1 @@
-pub mod NebulaFS;
+pub mod zfs;
