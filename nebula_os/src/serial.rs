@@ -1,5 +1,5 @@
-use spin::Mutex;
 use lazy_static::lazy_static;
+use spin::Mutex;
 use uart_16550::SerialPort; // Imports the 'SerialPort' type, which provides an interface for working with serial communication over the UART 16550 protocol
 
 // Initialize something only once (in this case initialize SerialPort)
@@ -23,9 +23,9 @@ pub fn _print(args: ::core::fmt::Arguments) {
 
 // Prints to the host through the serial interface.
 #[macro_export] // Indicates that the following function will be available in all the files of the project and not only in this one
-// serial_print is like the print functions in 'vga_buffer.rs', but it prints to the terminal instead of the QEMU screen
+                // serial_print is like the print functions in 'vga_buffer.rs', but it prints to the terminal instead of the QEMU screen
 macro_rules! serial_print {
-    ($($arg:tt)*) => { 
+    ($($arg:tt)*) => {
         $crate::serial::_print(format_args!($($arg)*));
     };
 }

@@ -17,7 +17,9 @@ static mut HEAP: Heap = Heap([0; HEAP_SIZE]);
 
 pub fn init_heap() {
     unsafe {
-        ALLOCATOR.lock().init(core::ptr::addr_of_mut!(HEAP.0).cast(), HEAP_SIZE);
+        ALLOCATOR
+            .lock()
+            .init(core::ptr::addr_of_mut!(HEAP.0).cast(), HEAP_SIZE);
     }
 }
 
@@ -38,7 +40,9 @@ impl PhysBuf {
         let buffer_len = vec.len() - 1;
         let memory_len = phys_addr(&vec[buffer_len]) - phys_addr(&vec[0]);
         if buffer_len == memory_len as usize {
-            Self { buf: Arc::new(Mutex::new(vec)) }
+            Self {
+                buf: Arc::new(Mutex::new(vec)),
+            }
         } else {
             Self::from(vec.clone())
         }

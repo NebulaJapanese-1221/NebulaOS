@@ -7,8 +7,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 struct DiskInfo {
-    bus: u8,
-    drive: u8,
+    label: String,
     model: String,
     capacity: String,
     partitions: Vec<Partition>,
@@ -43,7 +42,13 @@ impl PartitionManagerState {
         );
 
         if self.disks.is_empty() {
-            write_line(window, 2, 4, "No ATA disks detected.", Color::LightGray);
+            write_line(
+                window,
+                2,
+                4,
+                "No supported disks detected.",
+                Color::LightGray,
+            );
         }
 
         let mut row = 3;
@@ -55,10 +60,7 @@ impl PartitionManagerState {
                 window,
                 2,
                 row,
-                &format!(
-                    "ATA {}:{} {} ({})",
-                    disk.bus, disk.drive, disk.model, disk.capacity
-                ),
+                &format!("{} {} ({})", disk.label, disk.model, disk.capacity),
                 Color::White,
             );
             row += 1;
@@ -68,7 +70,13 @@ impl PartitionManagerState {
                 continue;
             }
             if disk.partitions.is_empty() {
-                write_line(window, 4, row, "No primary partitions found.", Color::LightGray);
+                write_line(
+                    window,
+                    4,
+                    row,
+                    "No primary partitions found.",
+                    Color::LightGray,
+                );
                 row += 1;
                 continue;
             }
@@ -117,10 +125,32 @@ impl PartitionManagerState {
                 Err(_) => (Vec::new(), String::from("Invalid or unsupported MBR.")),
             };
             self.disks.push(DiskInfo {
-                bus,
-                drive,
+                label: format!("ATA {}:{}", bus, drive),
                 model,
                 capacity: format!("{} {}", size, unit),
+                partitions,
+                status,
+            });
+        }
+
+        for disk in crate::xhci::mass_storage_devices() {
+            let mut sector = [0; 512];
+            let (partitions, status) =
+                match crate::xhci::read_mass_storage_sector(disk.slot_id, 0, &mut sector) {
+                    Ok(()) => match partition::parse_mbr(&sector) {
+                        Ok(partitions) if partition::is_gpt_protective_mbr(&partitions) => (
+                            partitions,
+                            String::from("GPT layout detected; GPT details are not parsed yet."),
+                        ),
+                        Ok(partitions) => (partitions, String::new()),
+                        Err(_) => (Vec::new(), String::from("Invalid or unsupported MBR.")),
+                    },
+                    Err(error) => (Vec::new(), format!("USB disk read failed: {}", error)),
+                };
+            self.disks.push(DiskInfo {
+                label: format!("USB slot {}", disk.slot_id),
+                model: String::from("Mass Storage"),
+                capacity: format!("{} x {} bytes", disk.block_count, disk.block_size),
                 partitions,
                 status,
             });
@@ -144,8 +174,7 @@ fn write_line(window: &mut Window, column: usize, row: usize, text: &str, color:
             .take(window.width.saturating_sub(column))
             .enumerate()
         {
-            line[column + offset] =
-                ScreenChar::new(character, ColorCode::new(color, Color::Black));
+            line[column + offset] = ScreenChar::new(character, ColorCode::new(color, Color::Black));
         }
     }
 }

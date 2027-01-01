@@ -51,14 +51,10 @@ pub fn parse_mbr(sector: &[u8]) -> Result<Vec<Partition>, MbrError> {
             });
         }
         if partition_type == 0 || first_lba == 0 || sector_count == 0 {
-            return Err(MbrError::InvalidStartLba {
-                entry: index as u8,
-            });
+            return Err(MbrError::InvalidStartLba { entry: index as u8 });
         }
         if u64::from(first_lba) + u64::from(sector_count) > u64::from(u32::MAX) + 1 {
-            return Err(MbrError::SectorRangeOverflow {
-                entry: index as u8,
-            });
+            return Err(MbrError::SectorRangeOverflow { entry: index as u8 });
         }
 
         partitions.push(Partition {
@@ -137,19 +133,13 @@ mod tests {
     fn rejects_invalid_signature_entries_and_ranges() {
         let mut sector = [0; 512];
         assert_eq!(parse_mbr(&sector), Err(MbrError::InvalidSignature));
-        assert_eq!(
-            parse_mbr(&[0; 511]),
-            Err(MbrError::InvalidSectorSize)
-        );
+        assert_eq!(parse_mbr(&[0; 511]), Err(MbrError::InvalidSectorSize));
 
         sector = empty_mbr();
         set_partition(&mut sector, 0, 1, 0x83, 1, 2);
         assert_eq!(
             parse_mbr(&sector),
-            Err(MbrError::InvalidBootIndicator {
-                entry: 0,
-                value: 1,
-            })
+            Err(MbrError::InvalidBootIndicator { entry: 0, value: 1 })
         );
 
         set_partition(&mut sector, 0, 0, 0x83, u32::MAX, 2);

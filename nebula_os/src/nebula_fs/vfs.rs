@@ -94,11 +94,7 @@ pub fn read_file(path: &str, current_directory: &str) -> Result<Vec<u8>, FsError
     Ok(contents)
 }
 
-pub fn write_file(
-    path: &str,
-    current_directory: &str,
-    contents: &[u8],
-) -> Result<(), FsError> {
+pub fn write_file(path: &str, current_directory: &str, contents: &[u8]) -> Result<(), FsError> {
     ensure_mounted()?;
     let path = normalize_path(path, current_directory)?;
     let mut file = match File::open(&path) {
@@ -117,7 +113,17 @@ pub fn create_directory(path: &str, current_directory: &str) -> Result<(), FsErr
 pub fn delete(path: &str, current_directory: &str) -> Result<(), FsError> {
     ensure_mounted()?;
     let path = normalize_path(path, current_directory)?;
-    File::delete(&path).map_err(|_| FsError::Storage)
+    if path == "/" {
+        return Err(FsError::InvalidPath);
+    }
+    if let Some(directory) = Dir::open(&path) {
+        if directory.read().next().is_some() {
+            return Err(FsError::Storage);
+        }
+        Dir::delete(&path).map_err(|_| FsError::Storage)
+    } else {
+        File::delete(&path).map_err(|_| FsError::Storage)
+    }
 }
 
 fn ensure_mounted() -> Result<(), FsError> {
@@ -147,9 +153,6 @@ mod tests {
             normalize_path("file", "relative"),
             Err(FsError::InvalidPath)
         );
-        assert_eq!(
-            normalize_path("bad\0path", "/"),
-            Err(FsError::InvalidPath)
-        );
+        assert_eq!(normalize_path("bad\0path", "/"), Err(FsError::InvalidPath));
     }
 }

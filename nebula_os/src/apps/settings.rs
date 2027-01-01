@@ -31,13 +31,7 @@ const CATEGORIES: [(SettingsCategory, &str); 4] = [
 
 pub fn create_window() -> Window {
     let mut window = Window::new("Settings".to_owned(), 5, 0, 60, 20);
-    refresh(
-        &mut window,
-        false,
-        true,
-        SettingsCategory::Overview,
-        0,
-    );
+    refresh(&mut window, false, true, SettingsCategory::Overview, 0);
     window
 }
 
@@ -82,12 +76,7 @@ pub fn refresh(
         if content_index >= content_count(category) {
             break;
         }
-        let (text, color) = content_line(
-            category,
-            content_index,
-            aurora_wallpaper,
-            cursor_visible,
-        );
+        let (text, color) = content_line(category, content_index, aurora_wallpaper, cursor_visible);
         write_line(
             window,
             CONTENT_START,
@@ -189,10 +178,7 @@ fn scroll_for_track_row(max_scroll: usize, track_len: usize, clicked_row: usize)
 }
 
 fn viewport_rows(window: &Window) -> usize {
-    window
-        .contents
-        .len()
-        .saturating_sub(VIEWPORT_START + 1)
+    window.contents.len().saturating_sub(VIEWPORT_START + 1)
 }
 
 fn draw_sidebar(window: &mut Window, selected: SettingsCategory) {
@@ -202,8 +188,10 @@ fn draw_sidebar(window: &mut Window, selected: SettingsCategory) {
         }
         if row_index == 0 {
             for (column, character) in b"SETTINGS".iter().enumerate() {
-                row[column + 2] =
-                    ScreenChar::new(*character, ColorCode::new(Color::LightCyan, Color::DarkGray));
+                row[column + 2] = ScreenChar::new(
+                    *character,
+                    ColorCode::new(Color::LightCyan, Color::DarkGray),
+                );
             }
         }
         if row_index == 1 {
@@ -228,16 +216,12 @@ fn draw_sidebar(window: &mut Window, selected: SettingsCategory) {
             row[column] = ScreenChar::new(b' ', ColorCode::new(Color::White, background));
         }
         for (offset, character) in label.bytes().take(SIDEBAR_WIDTH - 2).enumerate() {
-            row[offset + 1] = ScreenChar::new(
-                character,
-                ColorCode::new(Color::White, background),
-            );
+            row[offset + 1] = ScreenChar::new(character, ColorCode::new(Color::White, background));
         }
     }
 
     for row in &mut window.contents {
-        row[SIDEBAR_WIDTH] =
-            ScreenChar::new(b'|', ColorCode::new(Color::DarkGray, Color::Black));
+        row[SIDEBAR_WIDTH] = ScreenChar::new(b'|', ColorCode::new(Color::DarkGray, Color::Black));
     }
 }
 
@@ -264,8 +248,16 @@ fn draw_scrollbar(window: &mut Window, category: SettingsCategory, scroll: usize
         window.contents[row][column] = ScreenChar::new(
             if is_thumb { b'#' } else { b'|' },
             ColorCode::new(
-                if is_thumb { Color::White } else { Color::LightGray },
-                if is_thumb { Color::Blue } else { Color::DarkGray },
+                if is_thumb {
+                    Color::White
+                } else {
+                    Color::LightGray
+                },
+                if is_thumb {
+                    Color::Blue
+                } else {
+                    Color::DarkGray
+                },
             ),
         );
     }
@@ -397,11 +389,17 @@ mod tests {
 
     #[test]
     fn sidebar_navigates_all_categories_including_about() {
-        assert_eq!(category_for_sidebar_row(3), Some(SettingsCategory::Overview));
+        assert_eq!(
+            category_for_sidebar_row(3),
+            Some(SettingsCategory::Overview)
+        );
         assert_eq!(category_for_sidebar_row(6), Some(SettingsCategory::Display));
         assert_eq!(category_for_sidebar_row(9), Some(SettingsCategory::Input));
         assert_eq!(category_for_sidebar_row(12), Some(SettingsCategory::About));
-        assert_eq!(next_category(SettingsCategory::Input, 1), SettingsCategory::About);
+        assert_eq!(
+            next_category(SettingsCategory::Input, 1),
+            SettingsCategory::About
+        );
     }
 
     #[test]
@@ -409,13 +407,12 @@ mod tests {
         let viewport_rows = 16;
         let maximum = max_scroll_for_count(content_count(SettingsCategory::Display), viewport_rows);
         assert!(maximum > 0);
-        assert_eq!(scroll_for_track_row(maximum, viewport_rows, VIEWPORT_START), 0);
         assert_eq!(
-            scroll_for_track_row(
-                maximum,
-                viewport_rows,
-                VIEWPORT_START + viewport_rows - 1
-            ),
+            scroll_for_track_row(maximum, viewport_rows, VIEWPORT_START),
+            0
+        );
+        assert_eq!(
+            scroll_for_track_row(maximum, viewport_rows, VIEWPORT_START + viewport_rows - 1),
             maximum
         );
         assert_eq!(

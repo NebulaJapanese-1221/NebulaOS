@@ -1,17 +1,17 @@
 // ZFS: A simple file system implementation for NebulaOS using ATA block device.
 // This module now contains the ported implementation (formerly NebulaFS.rs).
 
-use alloc::{borrow::ToOwned, format};
 use alloc::string::String;
 use alloc::vec::Vec;
+use alloc::{borrow::ToOwned, format};
 use bit_field::BitField;
 use lazy_static::lazy_static;
 use spin::Mutex;
 
-use crate::println;
-use core::fmt::Write;
 use crate::ata;
+use crate::println;
 use crate::process;
+use core::fmt::Write;
 
 // Global optional block device handle protected by a Mutex
 lazy_static! {
@@ -32,9 +32,9 @@ pub enum FileType {
 pub fn dirname(pathname: &str) -> &str {
     let n = pathname.len();
     let i = match pathname.rfind('/') {
-        Some(0) => 1,       // if path starts with '/', root dir
-        Some(i) => i,        // otherwise split at last '/'
-        None => n,           // no slash => empty dirname (current dir)
+        Some(0) => 1, // if path starts with '/', root dir
+        Some(i) => i, // otherwise split at last '/'
+        None => n,    // no slash => empty dirname (current dir)
     };
     &pathname[0..i]
 }
@@ -43,8 +43,8 @@ pub fn dirname(pathname: &str) -> &str {
 pub fn filename(pathname: &str) -> &str {
     let n = pathname.len();
     let i = match pathname.rfind('/') {
-        Some(i) => i + 1,    // start after last '/'
-        None => 0,            // no slash => whole name
+        Some(i) => i + 1, // start after last '/'
+        None => 0,        // no slash => whole name
     };
     &pathname[i..n]
 }
@@ -52,7 +52,7 @@ pub fn filename(pathname: &str) -> &str {
 // Convert a relative pathname to an absolute one using current process directory
 pub fn realpath(pathname: &str) -> String {
     if pathname.starts_with("/") {
-        pathname.into()    // already absolute
+        pathname.into() // already absolute
     } else {
         let dirname = process::dir();
         let sep = if dirname.ends_with("/") { "" } else { "/" };
@@ -122,7 +122,7 @@ impl File {
             }
             match block.next() {
                 Some(next_block) => addr = next_block.addr(),
-                None => return i,  // no more blocks
+                None => return i, // no more blocks
             }
         }
     }
@@ -251,7 +251,9 @@ impl Block {
     }
 
     // Return block address
-    pub fn addr(&self) -> u32 { self.addr }
+    pub fn addr(&self) -> u32 {
+        self.addr
+    }
 
     // Return immutable view of data region
     pub fn data(&self) -> &[u8] {
@@ -266,9 +268,9 @@ impl Block {
     // Read next chained block if present
     pub fn next(&self) -> Option<Self> {
         let addr = (self.buf[0] as u32) << 24
-                 | (self.buf[1] as u32) << 16
-                 | (self.buf[2] as u32) << 8
-                 | (self.buf[3] as u32);
+            | (self.buf[1] as u32) << 16
+            | (self.buf[2] as u32) << 8
+            | (self.buf[3] as u32);
         if addr == 0 {
             None
         } else {
@@ -368,14 +370,28 @@ impl DirEntry {
     // Construct a new DirEntry
     pub fn new(dir: Dir, kind: FileType, addr: u32, size: u32, name: &str) -> Self {
         let name = String::from(name.to_owned());
-        Self { dir, kind, addr, size, name }
+        Self {
+            dir,
+            kind,
+            addr,
+            size,
+            name,
+        }
     }
     // Check if entry is directory
-    pub fn is_dir(&self) -> bool { self.kind == FileType::Dir }
+    pub fn is_dir(&self) -> bool {
+        self.kind == FileType::Dir
+    }
     // Check if entry is file
-    pub fn is_file(&self) -> bool { self.kind == FileType::File }
-    pub fn size(&self) -> u32 { self.size }
-    pub fn name(&self) -> String { self.name.clone() }
+    pub fn is_file(&self) -> bool {
+        self.kind == FileType::File
+    }
+    pub fn size(&self) -> u32 {
+        self.size
+    }
+    pub fn name(&self) -> String {
+        self.name.clone()
+    }
     // Convert entry to Dir object
     pub fn to_dir(&self) -> Dir {
         assert!(self.kind == FileType::Dir);
@@ -384,13 +400,18 @@ impl DirEntry {
     // Convert entry to File object
     pub fn to_file(&self) -> File {
         assert!(self.kind == FileType::File);
-        File { name: self.name.clone(), addr: self.addr, size: self.size, dir: self.dir }
+        File {
+            name: self.name.clone(),
+            addr: self.addr,
+            size: self.size,
+            dir: self.dir,
+        }
     }
     // Compute byte length of entry on disk
     pub fn len(&self) -> usize {
         1 + 4 + 4 + 1 + self.name.len()
     }
-}// Directory abstraction managing entries by chaining blocks together
+} // Directory abstraction managing entries by chaining blocks together
 #[derive(Clone, Copy)]
 pub struct Dir {
     addr: u32, // Starting block address of this directory
@@ -399,15 +420,17 @@ pub struct Dir {
 impl Dir {
     // Return the root directory, which lives at a fixed offset in the data region
     pub fn root() -> Self {
-        Self { addr: DATA_ADDR_OFFSET }
+        Self {
+            addr: DATA_ADDR_OFFSET,
+        }
     }
 
     // Create a new directory at the given (possibly relative) path
     pub fn create(pathname: &str) -> Option<Self> {
-        let pathname = realpath(pathname);               // Make absolute
-        let dirname = dirname(&pathname);                // Parent path
-        let filename = filename(&pathname);              // New dir name
-        // If parent exists, create the new subdirectory entry
+        let pathname = realpath(pathname); // Make absolute
+        let dirname = dirname(&pathname); // Parent path
+        let filename = filename(&pathname); // New dir name
+                                            // If parent exists, create the new subdirectory entry
         if let Some(dir) = Dir::open(dirname) {
             if let Some(entry) = dir.create_dir(filename) {
                 return Some(entry.to_dir());
@@ -419,13 +442,15 @@ impl Dir {
     // Open an existing directory by walking each component from root
     pub fn open(pathname: &str) -> Option<Self> {
         let pathname = realpath(pathname);
-        let mut dir = Dir::root();                       // Start at root
+        let mut dir = Dir::root(); // Start at root
 
-        if !is_mounted() {                               // FS must be mounted
+        if !is_mounted() {
+            // FS must be mounted
             return None;
         }
 
-        if pathname == "/" {                             // Special-case root
+        if pathname == "/" {
+            // Special-case root
             return Some(dir);
         }
 
@@ -433,9 +458,9 @@ impl Dir {
         for name in pathname.trim_start_matches('/').split('/') {
             match dir.find(name) {
                 Some(de) if de.is_dir() => {
-                    dir = de.to_dir();                   // Descend into subdir
+                    dir = de.to_dir(); // Descend into subdir
                 }
-                _ => return None,                        // Missing or not a dir
+                _ => return None, // Missing or not a dir
             }
         }
         Some(dir)
@@ -488,16 +513,16 @@ impl Dir {
 
         // Allocate a fresh block to hold the file/dir's data
         let entry_block = Block::alloc().unwrap();
-        let entry_addr  = entry_block.addr();
-        let entry_size  = 0;                // newly created entries start with size 0
-        let entry_name  = name.as_bytes();
-        let n           = entry_name.len();
-        let i           = rd.data_offset;
-        let data        = rd.block.data_mut();
+        let entry_addr = entry_block.addr();
+        let entry_size = 0; // newly created entries start with size 0
+        let entry_name = name.as_bytes();
+        let n = entry_name.len();
+        let i = rd.data_offset;
+        let data = rd.block.data_mut();
 
         // Write entry header:
-        data[i + 0] = kind as u8;                         // FileType
-        // 4-byte big-endian addr of first block
+        data[i + 0] = kind as u8; // FileType
+                                  // 4-byte big-endian addr of first block
         data[i + 1] = entry_addr.get_bits(24..32) as u8;
         data[i + 2] = entry_addr.get_bits(16..24) as u8;
         data[i + 3] = entry_addr.get_bits(8..16) as u8;
@@ -516,7 +541,13 @@ impl Dir {
         rd.block.write();
 
         // Return a DirEntry wrapper for the new file/dir
-        Some(DirEntry::new(self.clone(), kind, entry_addr, entry_size, name))
+        Some(DirEntry::new(
+            self.clone(),
+            kind,
+            entry_addr,
+            entry_size,
+            name,
+        ))
     }
 
     // Remove (delete) an entry by name: zero its addr and free all its blocks
@@ -577,7 +608,7 @@ impl Dir {
     // Convenience: delete by full pathname
     pub fn delete(pathname: &str) -> Result<(), ()> {
         let pathname = realpath(pathname);
-        let dirname  = dirname(&pathname);
+        let dirname = dirname(&pathname);
         let filename = filename(&pathname);
         if let Some(mut dir) = Dir::open(dirname) {
             dir.delete_entry(filename)
@@ -589,9 +620,9 @@ impl Dir {
 
 // Iterator over directory entries
 pub struct ReadDir {
-    dir: Dir,             // Directory being iterated
-    block: Block,         // Current block buffer
-    data_offset: usize,   // Offset within block.data()
+    dir: Dir,           // Directory being iterated
+    block: Block,       // Current block buffer
+    data_offset: usize, // Offset within block.data()
 }
 
 impl Iterator for ReadDir {
@@ -615,13 +646,13 @@ impl Iterator for ReadDir {
                     _ => break,
                 };
                 let addr = (data[i + 1] as u32) << 24
-                         | (data[i + 2] as u32) << 16
-                         | (data[i + 3] as u32) << 8
-                         | (data[i + 4] as u32);
+                    | (data[i + 2] as u32) << 16
+                    | (data[i + 3] as u32) << 8
+                    | (data[i + 4] as u32);
                 let size = (data[i + 5] as u32) << 24
-                         | (data[i + 6] as u32) << 16
-                         | (data[i + 7] as u32) << 8
-                         | (data[i + 8] as u32);
+                    | (data[i + 6] as u32) << 16
+                    | (data[i + 7] as u32) << 8
+                    | (data[i + 8] as u32);
                 i += 9;
 
                 // Read name length

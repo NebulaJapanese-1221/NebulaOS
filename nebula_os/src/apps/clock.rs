@@ -1,14 +1,20 @@
+use crate::time;
 use crate::vga::{Color, ColorCode, ScreenChar};
 use crate::window_manager::wm::Window;
-use crate::time;
+use alloc::borrow::ToOwned;
 use alloc::format;
 use alloc::vec::Vec;
-use alloc::borrow::ToOwned;
 
 pub fn create_window() -> Window {
     let mut window = Window::new("Clock".to_owned(), 13, 7, 48, 10);
     write_line(&mut window, 2, 1, "NEBULAOS CLOCK", Color::LightCyan);
-    write_line(&mut window, 2, 4, "Open to read the hardware clock.", Color::LightGray);
+    write_line(
+        &mut window,
+        2,
+        4,
+        "Open to read the hardware clock.",
+        Color::LightGray,
+    );
     window
 }
 
@@ -36,10 +42,12 @@ fn clear_contents(window: &mut Window) {
 
 fn write_line(window: &mut Window, column: usize, row: usize, text: &str, color: Color) {
     if let Some(line) = window.contents.get_mut(row) {
-        for (offset, character) in text.bytes().take(window.width.saturating_sub(column)).enumerate()
+        for (offset, character) in text
+            .bytes()
+            .take(window.width.saturating_sub(column))
+            .enumerate()
         {
-            line[column + offset] =
-                ScreenChar::new(character, ColorCode::new(color, Color::Black));
+            line[column + offset] = ScreenChar::new(character, ColorCode::new(color, Color::Black));
         }
     }
 }

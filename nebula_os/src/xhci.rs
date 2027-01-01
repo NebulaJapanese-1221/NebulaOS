@@ -28,6 +28,7 @@ const TRB_TYPE_STATUS_STAGE: u32 = 4;
 const TRB_TYPE_COMMAND_COMPLETION: u32 = 33;
 const TRB_TYPE_TRANSFER_EVENT: u32 = 32;
 const COMPLETION_SUCCESS: u8 = 1;
+const COMPLETION_SHORT_PACKET: u8 = 13;
 
 static CONTROLLER: Mutex<Option<XhciController>> = Mutex::new(None);
 static NEXT_BOT_TAG: AtomicU32 = AtomicU32::new(1);
@@ -459,13 +460,14 @@ impl XhciController {
         if configuration_header.len() < 9 || configuration_header[1] != 2 {
             return Err("USB device returned a malformed configuration header");
         }
-        let total_length =
-            usize::from(u16::from_le_bytes([configuration_header[2], configuration_header[3]]));
+        let total_length = usize::from(u16::from_le_bytes([
+            configuration_header[2],
+            configuration_header[3],
+        ]));
         if !(9..=4096).contains(&total_length) {
             return Err("USB configuration descriptor exceeds the supported size");
         }
-        let configuration =
-            self.control_in(&mut device, 0x80, 6, 0x0200, 0, total_length)?;
+        let configuration = self.control_in(&mut device, 0x80, 6, 0x0200, 0, total_length)?;
         let parsed = parse_configuration(&configuration)?;
         if parsed.configuration_value == 0 {
             return Err("USB configuration has an invalid configuration value");
@@ -489,23 +491,14 @@ impl XhciController {
                 endpoint_count
             );
             if class == 3 && subclass == 1 && matches!(protocol, 1 | 2) {
-                self.control_no_data(
-                    &mut device,
-                    0x21,
-                    11,
-                    0,
-                    u16::from(number),
-                )?;
+                self.control_no_data(&mut device, 0x21, 11, 0, u16::from(number))?;
                 crate::serial_print!(
                     "USB boot HID interface {} selected (protocol {})\n",
                     number,
                     protocol
                 );
             } else if class == 8 && subclass == 6 && protocol == 0x50 {
-                crate::serial_print!(
-                    "USB bulk-only mass-storage interface {} detected\n",
-                    number
-                );
+                crate::serial_print!("USB bulk-only mass-storage interface {} detected\n", number);
             }
         }
         self.configure_device_endpoints(&mut device)?;
@@ -525,9 +518,8 @@ impl XhciController {
             let is_boot_hid = interface.class == 3
                 && interface.subclass == 1
                 && matches!(interface.protocol, 1 | 2);
-            let is_mass_storage = interface.class == 8
-                && interface.subclass == 6
-                && interface.protocol == 0x50;
+            let is_mass_storage =
+                interface.class == 8 && interface.subclass == 6 && interface.protocol == 0x50;
             if interface.alternate_setting != 0 || (!is_boot_hid && !is_mass_storage) {
                 continue;
             }
@@ -596,11 +588,7 @@ impl XhciController {
         );
         for endpoint in &active {
             initialize_command_ring(&endpoint.ring);
-            prepare_endpoint_context(
-                &device.input_context,
-                self.context_size,
-                endpoint,
-            )?;
+            prepare_endpoint_context(&device.input_context, self.context_size, endpoint)?;
         }
 
         let command = self.submit_command(
@@ -627,14 +615,7 @@ impl XhciController {
             .ok_or("USB bulk-only mass-storage interface is missing")?;
 
         self.control_no_data(device, 0x21, 0xFF, 0, u16::from(interface_number))?;
-        let max_lun = self.control_in(
-            device,
-            0xA1,
-            0xFE,
-            0,
-            u16::from(interface_number),
-            1,
-        )?;
+        let max_lun = self.control_in(device, 0xA1, 0xFE, 0, u16::from(interface_number), 1)?;
         let max_lun = max_lun
             .first()
             .copied()
@@ -716,7 +697,13 @@ impl XhciController {
         cbw[0..4].copy_from_slice(&0x4342_5355u32.to_le_bytes());
         cbw[4..8].copy_from_slice(&tag.to_le_bytes());
         cbw[8..12].copy_from_slice(&transfer_length.to_le_bytes());
-        cbw[12] = if transfer_length == 0 { 0 } else if data_out.is_some() { 0 } else { 0x80 };
+        cbw[12] = if transfer_length == 0 {
+            0
+        } else if data_out.is_some() {
+            0
+        } else {
+            0x80
+        };
         cbw[13] = 0;
         cbw[14] = command.len() as u8;
         cbw[15..15 + command.len()].copy_from_slice(command);
@@ -773,9 +760,7 @@ impl XhciController {
                 unsafe {
                     ptr::write_volatile(
                         link.add(12) as *mut u32,
-                        (TRB_TYPE_LINK << TRB_TYPE_SHIFT)
-                            | (1 << 1)
-                            | endpoint.producer_cycle,
+                        (TRB_TYPE_LINK << TRB_TYPE_SHIFT) | (1 << 1) | endpoint.producer_cycle,
                     );
                 }
                 endpoint.producer_index = 0;
@@ -806,8 +791,7 @@ impl XhciController {
             u32::from(endpoint_id),
         );
         let event = self.wait_for_transfer_event(slot_id, endpoint_id)?;
-        if event.completion_code != COMPLETION_SUCCESS
-        {
+        if event.completion_code != COMPLETION_SUCCESS {
             return Err("USB bulk transfer failed");
         }
         let actual_length = length.saturating_sub(event.residual as usize);
@@ -849,26 +833,21 @@ impl XhciController {
             return Ok(());
         }
         if endpoint.producer_index >= TRBS_PER_SEGMENT as usize - 1 {
-            let link = endpoint.ring.virtual_address().wrapping_add(
-                (TRBS_PER_SEGMENT as usize - 1) * 16,
-            );
+            let link = endpoint
+                .ring
+                .virtual_address()
+                .wrapping_add((TRBS_PER_SEGMENT as usize - 1) * 16);
             unsafe {
                 ptr::write_volatile(
                     link.add(12) as *mut u32,
-                    (TRB_TYPE_LINK << TRB_TYPE_SHIFT)
-                        | (1 << 1)
-                        | endpoint.producer_cycle,
+                    (TRB_TYPE_LINK << TRB_TYPE_SHIFT) | (1 << 1) | endpoint.producer_cycle,
                 );
             }
             endpoint.producer_index = 0;
             endpoint.producer_cycle ^= 1;
         }
         unsafe {
-            ptr::write_bytes(
-                endpoint.report_buffer.virtual_address(),
-                0,
-                4096,
-            );
+            ptr::write_bytes(endpoint.report_buffer.virtual_address(), 0, 4096);
         }
         write_trb(
             &endpoint.ring,
@@ -920,7 +899,9 @@ impl XhciController {
         let report = {
             let endpoint = &mut self.devices[device_index].active_endpoints[endpoint_index];
             endpoint.transfer_queued = false;
-            if event.completion_code != COMPLETION_SUCCESS {
+            if event.completion_code != COMPLETION_SUCCESS
+                && event.completion_code != COMPLETION_SHORT_PACKET
+            {
                 crate::serial_print!(
                     "USB endpoint {} transfer failed with code {}\n",
                     endpoint.endpoint_id,
@@ -964,11 +945,7 @@ impl XhciController {
         Ok(event.slot_id)
     }
 
-    fn address_device(
-        &mut self,
-        slot_id: u8,
-        input_context: &DmaPage,
-    ) -> Result<(), &'static str> {
+    fn address_device(&mut self, slot_id: u8, input_context: &DmaPage) -> Result<(), &'static str> {
         let command = self.submit_command(
             input_context.physical_address(),
             0,
@@ -1013,10 +990,7 @@ impl XhciController {
             setup_index + 1,
             data_physical,
             length as u32,
-            (TRB_TYPE_DATA_STAGE << TRB_TYPE_SHIFT)
-                | (1 << 16)
-                | TRB_CHAIN
-                | TRB_CYCLE,
+            (TRB_TYPE_DATA_STAGE << TRB_TYPE_SHIFT) | (1 << 16) | TRB_CHAIN | TRB_CYCLE,
         );
         write_trb(
             ring,
@@ -1070,30 +1044,20 @@ impl XhciController {
     ) -> Result<(), &'static str> {
         let setup = setup_packet(request_type, request, value, index, 0);
         let setup_index = device.ep0_index;
-        let status_direction = if request_type & 0x80 == 0 {
-            1 << 16
-        } else {
-            0
-        };
+        let status_direction = if request_type & 0x80 == 0 { 1 << 16 } else { 0 };
         write_trb(
             &device.ep0_ring,
             setup_index,
             u64::from_le_bytes(setup),
             8,
-            (TRB_TYPE_SETUP_STAGE << TRB_TYPE_SHIFT)
-                | TRB_IMMEDIATE_DATA
-                | TRB_CHAIN
-                | TRB_CYCLE,
+            (TRB_TYPE_SETUP_STAGE << TRB_TYPE_SHIFT) | TRB_IMMEDIATE_DATA | TRB_CHAIN | TRB_CYCLE,
         );
         write_trb(
             &device.ep0_ring,
             setup_index + 1,
             0,
             0,
-            (TRB_TYPE_STATUS_STAGE << TRB_TYPE_SHIFT)
-                | status_direction
-                | TRB_IOC
-                | TRB_CYCLE,
+            (TRB_TYPE_STATUS_STAGE << TRB_TYPE_SHIFT) | status_direction | TRB_IOC | TRB_CYCLE,
         );
         device.ep0_index += 2;
         fence(Ordering::Release);
@@ -1269,13 +1233,7 @@ fn initialize_event_ring(event_ring: &DmaPage, erst: &DmaPage) {
     }
 }
 
-fn setup_packet(
-    request_type: u8,
-    request: u8,
-    value: u16,
-    index: u16,
-    length: u16,
-) -> [u8; 8] {
+fn setup_packet(request_type: u8, request: u8, value: u16, index: u16, length: u16) -> [u8; 8] {
     let value = value.to_le_bytes();
     let index = index.to_le_bytes();
     let length = length.to_le_bytes();
@@ -1383,12 +1341,8 @@ fn prepare_endpoint_context(
 
     let endpoint_context = context_size * (usize::from(endpoint.endpoint_id) + 1);
     let interval = if transfer_type == 3 && endpoint.speed <= 2 {
-        let frame_interval =
-            u16::from(endpoint.descriptor.interval.max(1)).next_power_of_two();
-        frame_interval
-            .trailing_zeros()
-            .saturating_add(3)
-            .min(15) as u8
+        let frame_interval = u16::from(endpoint.descriptor.interval.max(1)).next_power_of_two();
+        frame_interval.trailing_zeros().saturating_add(3).min(15) as u8
     } else if transfer_type == 3 {
         endpoint.descriptor.interval.saturating_sub(1).min(15)
     } else {
@@ -1436,10 +1390,7 @@ fn prepare_address_context(
             slot_context as *mut u32,
             (u32::from(speed) << 20) | (1 << 27),
         );
-        ptr::write_volatile(
-            slot_context.add(4) as *mut u32,
-            u32::from(root_port) << 16,
-        );
+        ptr::write_volatile(slot_context.add(4) as *mut u32, u32::from(root_port) << 16);
 
         let ep0_context = context.add(context_size * 2);
         ptr::write_volatile(

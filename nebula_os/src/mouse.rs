@@ -171,10 +171,10 @@ fn apply_packet(state: &mut MouseState, packet: [u8; 3]) {
     } else {
         0
     };
-    state.x = (state.x as isize + delta_x).clamp(0, state.width.saturating_sub(1) as isize)
-        as usize;
-    state.y = (state.y as isize - delta_y).clamp(0, state.height.saturating_sub(1) as isize)
-        as usize;
+    state.x =
+        (state.x as isize + delta_x).clamp(0, state.width.saturating_sub(1) as isize) as usize;
+    state.y =
+        (state.y as isize - delta_y).clamp(0, state.height.saturating_sub(1) as isize) as usize;
     state.buttons = flags & 0x07;
 }
 

@@ -55,8 +55,8 @@ struct Selectors {
 }
 
 pub fn init() {
+    use x86_64::instructions::segmentation::{Segment, CS, DS, ES, FS, GS, SS};
     use x86_64::instructions::tables::load_tss;
-    use x86_64::instructions::segmentation::{CS, DS, ES, FS, GS, SS, Segment};
 
     unsafe {
         let stack_start = core::ptr::addr_of_mut!(INTERRUPT_STACK.0).cast::<u8>();

@@ -1,13 +1,13 @@
 // ATA command codes sent to the drive’s command register
 
-use core::sync::atomic::spin_loop_hint;
-use x86_64::instructions::port::{Port, PortRead, PortReadOnly, PortWrite, PortWriteOnly};
-use crate::time;
-use bit_field::BitField;
-use alloc::{string::String, vec::Vec};
 use crate::alloc::string::ToString;
+use crate::time;
+use alloc::{string::String, vec::Vec};
+use bit_field::BitField;
+use core::sync::atomic::spin_loop_hint;
 use lazy_static::lazy_static;
 use spin::Mutex;
+use x86_64::instructions::port::{Port, PortRead, PortReadOnly, PortWrite, PortWriteOnly};
 
 #[repr(u16)]
 enum Command {
@@ -20,20 +20,20 @@ enum Command {
 #[allow(dead_code)]
 #[repr(usize)]
 enum Status {
-    Error = 0,          // Error (bit 0): Indicates that the last command resulted in an Error. Check the Error register for detailed Error information.
-    Index = 1,          // Index (bit 1): Historically signaled the drive head passing the index on removable media (floppy disks). Rarely used on modern hard drives.
-    CorrectedData = 2,  // Corrected Data (bit 2): Indicates that a data Error was detected and automatically corrected (e.g., via ECC).
-    DataRequest = 3,    // Data Request (bit 3): The drive is ready to transfer data. The host should read from or write to the data register now.
-    Service = 4,        // Service (bit 4): Used in ATAPI (packet) mode to indicate the drive needs service from the host.
-    DeviceFault = 5,    // Device Fault (bit 5): Indicates a non-recoverable fault in the device (hardware failure).
-    DeviceReady = 6,    // Device Ready (bit 6): The device is powered up and ready to accept commands (but not necessarily ready to transfer data).
-    Busy = 7,           // Busy (bit 7): The device is busy processing the current command. Until this bit clears, the host must not send new commands.
+    Error = 0, // Error (bit 0): Indicates that the last command resulted in an Error. Check the Error register for detailed Error information.
+    Index = 1, // Index (bit 1): Historically signaled the drive head passing the index on removable media (floppy disks). Rarely used on modern hard drives.
+    CorrectedData = 2, // Corrected Data (bit 2): Indicates that a data Error was detected and automatically corrected (e.g., via ECC).
+    DataRequest = 3, // Data Request (bit 3): The drive is ready to transfer data. The host should read from or write to the data register now.
+    Service = 4, // Service (bit 4): Used in ATAPI (packet) mode to indicate the drive needs service from the host.
+    DeviceFault = 5, // Device Fault (bit 5): Indicates a non-recoverable fault in the device (hardware failure).
+    DeviceReady = 6, // Device Ready (bit 6): The device is powered up and ready to accept commands (but not necessarily ready to transfer data).
+    Busy = 7, // Busy (bit 7): The device is busy processing the current command. Until this bit clears, the host must not send new commands.
 }
 
 #[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct Bus {
-    id: u8, // Logical identifier for the bus (e.g., 0 for primary, 1 for secondary)
+    id: u8,  // Logical identifier for the bus (e.g., 0 for primary, 1 for secondary)
     irq: u8, // IntErrorupt Request Line (IRQ) used by the device to notify the CPU (e.g., IRQ 14 or 15 for ATA)
     data_register: Port<u16>, // 16-bit data register: used to transfer sector data to/from the drive.
     error_register: PortReadOnly<u8>, // Read-only error register: contains error codes after failed operations.
@@ -53,7 +53,8 @@ pub struct Bus {
 impl Bus {
     pub fn new(id: u8, io_base: u16, ctrl_base: u16, irq: u8) -> Self {
         Self {
-            id, irq,
+            id,
+            irq,
 
             data_register: Port::new(io_base + 0),
             error_register: PortReadOnly::new(io_base + 1),
@@ -85,7 +86,9 @@ impl Bus {
     // Short delay by reading the alternate status register 4 times (~400 ns)
     fn wait(&mut self) {
         for _ in 0..4 {
-            unsafe { self.alternate_status_register.read(); }
+            unsafe {
+                self.alternate_status_register.read();
+            }
         }
     }
 
@@ -123,13 +126,13 @@ impl Bus {
 
     // Spin-wait until Busy clears, or time out and reset if it hangs (>1s)
     fn busy_loop(&mut self) {
-        self.wait();                             // initial short delay
-        let start = time::uptime();         // timestamp in seconds
+        self.wait(); // initial short delay
+        let start = time::uptime(); // timestamp in seconds
         while self.is_busy() {
             if time::uptime() - start > 1.0 {
-                return self.reset();             // give up and reset on hang
+                return self.reset(); // give up and reset on hang
             }
-            spin_loop_hint();                    // CPU hint for busy-wait
+            spin_loop_hint(); // CPU hint for busy-wait
         }
     }
 
@@ -150,7 +153,7 @@ impl Bus {
 
     // Select the specified drive (0=master, 1=slave) on this bus
     fn select_drive(&mut self, drive: u8) {
-        let drive_id = 0xA0 | (drive << 4);       // 0xA0 for master, 0xB0 for slave
+        let drive_id = 0xA0 | (drive << 4); // 0xA0 for master, 0xB0 for slave
         unsafe {
             self.drive_register.write(drive_id);
         }
@@ -172,11 +175,12 @@ impl Bus {
     // - set LBA bits 0–27 (in 4 registers)
     // - set sector count = 1
     fn setup(&mut self, drive: u8, block: u32) {
-        let drive_id = 0xE0 | (drive << 4);       // 0xE0 for LBA mode
+        let drive_id = 0xE0 | (drive << 4); // 0xE0 for LBA mode
         unsafe {
             // bits 24–27 of LBA go in high nibble of drive register
-            self.drive_register.write(drive_id | ((block.get_bits(24..28) as u8) & 0x0F));
-            self.sector_count_register.write(1);  // transfer exactly 1 sector
+            self.drive_register
+                .write(drive_id | ((block.get_bits(24..28) as u8) & 0x0F));
+            self.sector_count_register.write(1); // transfer exactly 1 sector
             self.lba0_register.write(block.get_bits(0..8) as u8);
             self.lba1_register.write(block.get_bits(8..16) as u8);
             self.lba2_register.write(block.get_bits(16..24) as u8);
@@ -185,9 +189,9 @@ impl Bus {
 
     // IDENTIFY command: returns 256 words of device metadata if successful
     pub fn identify_drive(&mut self, drive: u8) -> Option<[u16; 256]> {
-        self.reset();                            // ensure device is in known state
-        self.wait();                             // short startup delay
-        self.select_drive(drive);                // choose master/slave
+        self.reset(); // ensure device is in known state
+        self.wait(); // short startup delay
+        self.select_drive(drive); // choose master/slave
         unsafe {
             // zero out LBA and sector count for IDENTIFY
             self.sector_count_register.write(0);
@@ -195,13 +199,14 @@ impl Bus {
             self.lba1_register.write(0);
             self.lba2_register.write(0);
         }
-        self.write_command(Command::Identify);   // send IDENTIFY
+        self.write_command(Command::Identify); // send IDENTIFY
 
-        if self.status() == 0 {                  // no device present?
+        if self.status() == 0 {
+            // no device present?
             return None;
         }
 
-        self.busy_loop();                        // wait until ready or reset on hang
+        self.busy_loop(); // wait until ready or reset on hang
 
         // if non-zero LBA registers, device is ATAPI, not ATA
         if self.lba1() != 0 || self.lba2() != 0 {
@@ -239,7 +244,7 @@ impl Bus {
         // read 256 words and split into bytes
         for i in 0..256 {
             let data = self.read_data();
-            buf[i * 2]     = data.get_bits(0..8) as u8;
+            buf[i * 2] = data.get_bits(0..8) as u8;
             buf[i * 2 + 1] = data.get_bits(8..16) as u8;
         }
     }
@@ -257,7 +262,7 @@ impl Bus {
             data.set_bits(8..16, buf[i * 2 + 1] as u16);
             self.write_data(data);
         }
-        self.busy_loop();  // wait for final write completion
+        self.busy_loop(); // wait for final write completion
     }
 }
 

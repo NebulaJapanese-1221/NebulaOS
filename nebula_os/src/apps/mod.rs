@@ -1,5 +1,6 @@
-pub mod terminal;
-pub mod file_manager;
+pub mod browser;
 pub mod clock;
-pub mod settings;
+pub mod file_manager;
 pub mod partition_manager;
+pub mod settings;
+pub mod terminal;

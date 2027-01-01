@@ -20,7 +20,7 @@ const DIRECT_MAP_PML4_INDEX: usize = 256;
 const DIRECT_MAP_PDPT_ENTRIES: usize = (MAX_PHYSICAL_ADDRESS / GIGABYTE) as usize;
 const HUGE_PAGES_PER_GIGABYTE: usize = (GIGABYTE / HUGE_PAGE_SIZE) as usize;
 pub const USER_CODE_BASE: u64 = 0x0000_4000_0000_0000;
-const USER_STACK_BASE: u64 = USER_CODE_BASE + 0x10_0000;
+const USER_STACK_BASE: u64 = 0x0000_7FFF_FFFF_E000;
 const MAX_USER_CODE_SIZE: usize = 1 << 20;
 
 static FRAME_ALLOCATOR: Mutex<Option<FrameAllocator>> = Mutex::new(None);
@@ -30,6 +30,8 @@ pub struct UserAddressSpace {
     pub root_frame: PhysFrame<Size4KiB>,
     pub entry_point: VirtAddr,
     pub stack_pointer: VirtAddr,
+    frames: Vec<PhysFrame<Size4KiB>>,
+    page_table_frames: Vec<PhysFrame<Size4KiB>>,
 }
 
 struct FrameAllocator {
@@ -80,7 +82,11 @@ impl FrameAllocator {
     }
 
     fn recount(&mut self) {
-        self.free_count = self.free_bitmap.iter().map(|word| word.count_ones() as usize).sum();
+        self.free_count = self
+            .free_bitmap
+            .iter()
+            .map(|word| word.count_ones() as usize)
+            .sum();
     }
 
     fn allocate(&mut self) -> Option<PhysFrame<Size4KiB>> {
@@ -93,8 +99,7 @@ impl FrameAllocator {
         }
 
         let frame_count = (address_limit.min(MAX_PHYSICAL_ADDRESS) / PAGE_SIZE) as usize;
-        let frame_index =
-            take_free_frame(&mut self.free_bitmap, frame_count, &mut self.next_word)?;
+        let frame_index = take_free_frame(&mut self.free_bitmap, frame_count, &mut self.next_word)?;
         self.free_count -= 1;
         let address = frame_index as u64 * PAGE_SIZE;
         Some(PhysFrame::containing_address(PhysAddr::new(address)))
@@ -275,8 +280,8 @@ fn install_physical_memory_map(allocator: &mut FrameAllocator) -> Result<(), &'s
         directory.zero();
 
         for page_index in 0..HUGE_PAGES_PER_GIGABYTE {
-            let physical_address = pdpt_index as u64 * GIGABYTE
-                + page_index as u64 * HUGE_PAGE_SIZE;
+            let physical_address =
+                pdpt_index as u64 * GIGABYTE + page_index as u64 * HUGE_PAGE_SIZE;
             directory[page_index].set_addr(PhysAddr::new(physical_address), huge_page_flags);
         }
         pdpt[pdpt_index].set_frame(directory_frame, table_flags);
@@ -349,10 +354,7 @@ fn map_mmio_page(physical_address: u64) -> Result<(), &'static str> {
     let pd = unsafe { &mut *phys_to_virt(pd_frame.start_address()).as_mut_ptr::<PageTable>() };
     let pd_index = ((physical_address % GIGABYTE) / HUGE_PAGE_SIZE) as usize;
 
-    if pd[pd_index]
-        .flags()
-        .contains(PageTableFlags::HUGE_PAGE)
-    {
+    if pd[pd_index].flags().contains(PageTableFlags::HUGE_PAGE) {
         let page_table_frame = FRAME_ALLOCATOR
             .lock()
             .as_mut()
@@ -382,9 +384,8 @@ fn map_mmio_page(physical_address: u64) -> Result<(), &'static str> {
     let page_table =
         unsafe { &mut *phys_to_virt(page_table_frame.start_address()).as_mut_ptr::<PageTable>() };
     let page_index = ((physical_address % HUGE_PAGE_SIZE) / PAGE_SIZE) as usize;
-    let flags = page_table[page_index].flags()
-        | PageTableFlags::NO_CACHE
-        | PageTableFlags::WRITE_THROUGH;
+    let flags =
+        page_table[page_index].flags() | PageTableFlags::NO_CACHE | PageTableFlags::WRITE_THROUGH;
     page_table[page_index].set_flags(flags);
     Ok(())
 }
@@ -409,73 +410,325 @@ pub fn free_frame_count() -> Result<usize, &'static str> {
     })
 }
 
-pub fn create_user_address_space(code: &[u8]) -> Result<UserAddressSpace, &'static str> {
-    if code.is_empty() || code.len() > MAX_USER_CODE_SIZE {
-        return Err("user program size must be between 1 byte and 1 MiB");
+struct ElfSegment {
+    file_offset: usize,
+    virtual_address: u64,
+    file_size: usize,
+    memory_size: usize,
+    flags: u32,
+}
+
+pub fn create_user_address_space(image: &[u8]) -> Result<UserAddressSpace, &'static str> {
+    let (segments, entry_point, image_start, image_end) = parse_elf64(image)?;
+    enable_execute_disable()?;
+    let image_size =
+        usize::try_from(image_end - image_start).map_err(|_| "ELF load image is too large")?;
+    let page_count = image_size.div_ceil(PAGE_SIZE as usize);
+    let mut contents = alloc::vec![0; image_size];
+    let mut mapped_pages = alloc::vec![false; page_count];
+    let mut writable_pages = alloc::vec![false; page_count];
+    let mut executable_pages = alloc::vec![false; page_count];
+
+    for segment in &segments {
+        let segment_offset = usize::try_from(segment.virtual_address - image_start)
+            .map_err(|_| "ELF segment address is invalid")?;
+        let file_end = segment
+            .file_offset
+            .checked_add(segment.file_size)
+            .ok_or("ELF segment file range overflows")?;
+        contents[segment_offset..segment_offset + segment.file_size]
+            .copy_from_slice(&image[segment.file_offset..file_end]);
+
+        let first_page = segment_offset / PAGE_SIZE as usize;
+        let last_byte = segment_offset
+            .checked_add(segment.memory_size)
+            .ok_or("ELF segment memory range overflows")?;
+        let last_page = last_byte.div_ceil(PAGE_SIZE as usize);
+        for page_index in first_page..last_page {
+            mapped_pages[page_index] = true;
+            writable_pages[page_index] |= segment.flags & 0x2 != 0;
+            executable_pages[page_index] |= segment.flags & 0x1 != 0;
+        }
     }
 
     let root_frame = allocate_frame().ok_or("physical memory is exhausted")?;
-    let root_table = phys_to_virt(root_frame.start_address()).as_mut_ptr::<PageTable>();
-    let (kernel_root_frame, _) = x86_64::registers::control::Cr3::read();
-    let kernel_root = phys_to_virt(kernel_root_frame.start_address()).as_ptr::<PageTable>();
-    unsafe {
-        core::ptr::copy_nonoverlapping(kernel_root, root_table, 1);
-    }
-
-    let mut mapper =
-        unsafe { OffsetPageTable::new(&mut *root_table, VirtAddr::new(PHYSICAL_MEMORY_OFFSET)) };
-    let mut page_table_allocator = PageTableFrameAllocator;
-
-    for (page_index, chunk) in code.chunks(PAGE_SIZE as usize).enumerate() {
-        let frame = allocate_frame().ok_or("physical memory is exhausted")?;
-        let frame_ptr = phys_to_virt(frame.start_address()).as_mut_ptr::<u8>();
+    let mut frames = Vec::new();
+    let mut page_table_frames = Vec::new();
+    let setup_result = (|| {
+        let root_table = phys_to_virt(root_frame.start_address()).as_mut_ptr::<PageTable>();
+        let (kernel_root_frame, _) = x86_64::registers::control::Cr3::read();
+        let kernel_root = phys_to_virt(kernel_root_frame.start_address()).as_ptr::<PageTable>();
         unsafe {
-            core::ptr::write_bytes(frame_ptr, 0, PAGE_SIZE as usize);
-            core::ptr::copy_nonoverlapping(chunk.as_ptr(), frame_ptr, chunk.len());
+            core::ptr::copy_nonoverlapping(kernel_root, root_table, 1);
         }
-        let page_address = USER_CODE_BASE + page_index as u64 * PAGE_SIZE;
-        let page = Page::containing_address(VirtAddr::new(page_address));
+        let mut mapper = unsafe {
+            OffsetPageTable::new(&mut *root_table, VirtAddr::new(PHYSICAL_MEMORY_OFFSET))
+        };
+        let mut page_table_allocator = PageTableFrameAllocator {
+            frames: &mut page_table_frames,
+        };
+
+        for page_index in 0..page_count {
+            if !mapped_pages[page_index] {
+                continue;
+            }
+            let frame = allocate_frame().ok_or("physical memory is exhausted")?;
+            frames.push(frame);
+            let frame_ptr = phys_to_virt(frame.start_address()).as_mut_ptr::<u8>();
+            let content_offset = page_index * PAGE_SIZE as usize;
+            let content_length = (image_size - content_offset).min(PAGE_SIZE as usize);
+            unsafe {
+                core::ptr::write_bytes(frame_ptr, 0, PAGE_SIZE as usize);
+                core::ptr::copy_nonoverlapping(
+                    contents[content_offset..content_offset + content_length].as_ptr(),
+                    frame_ptr,
+                    content_length,
+                );
+            }
+            let virtual_address = image_start
+                .checked_add(content_offset as u64)
+                .ok_or("ELF virtual address overflows")?;
+            let mut flags = PageTableFlags::PRESENT | PageTableFlags::USER_ACCESSIBLE;
+            if writable_pages[page_index] {
+                flags |= PageTableFlags::WRITABLE;
+            }
+            if !executable_pages[page_index] {
+                flags |= PageTableFlags::NO_EXECUTE;
+            }
+            let page = Page::containing_address(VirtAddr::new(virtual_address));
+            unsafe {
+                mapper
+                    .map_to(page, frame, flags, &mut page_table_allocator)
+                    .map_err(|_| "failed to map ELF segment memory")?
+                    .flush();
+            }
+        }
+
+        let stack_frame = allocate_frame().ok_or("physical memory is exhausted")?;
+        frames.push(stack_frame);
+        unsafe {
+            core::ptr::write_bytes(
+                phys_to_virt(stack_frame.start_address()).as_mut_ptr::<u8>(),
+                0,
+                PAGE_SIZE as usize,
+            );
+        }
+        let stack_page = Page::containing_address(VirtAddr::new(USER_STACK_BASE));
         unsafe {
             mapper
                 .map_to(
-                    page,
-                    frame,
-                    PageTableFlags::PRESENT | PageTableFlags::USER_ACCESSIBLE,
+                    stack_page,
+                    stack_frame,
+                    PageTableFlags::PRESENT
+                        | PageTableFlags::WRITABLE
+                        | PageTableFlags::USER_ACCESSIBLE
+                        | PageTableFlags::NO_EXECUTE,
                     &mut page_table_allocator,
                 )
-                .map_err(|_| "failed to map user program memory")?
+                .map_err(|_| "failed to map user stack memory")?
                 .flush();
         }
-    }
+        Ok(())
+    })();
 
-    let stack_frame = allocate_frame().ok_or("physical memory is exhausted")?;
-    unsafe {
-        core::ptr::write_bytes(
-            phys_to_virt(stack_frame.start_address()).as_mut_ptr::<u8>(),
-            0,
-            PAGE_SIZE as usize,
-        );
-    }
-    let stack_page = Page::containing_address(VirtAddr::new(USER_STACK_BASE));
-    unsafe {
-        mapper
-            .map_to(
-                stack_page,
-                stack_frame,
-                PageTableFlags::PRESENT
-                    | PageTableFlags::WRITABLE
-                    | PageTableFlags::USER_ACCESSIBLE,
-                &mut page_table_allocator,
-            )
-            .map_err(|_| "failed to map user stack memory")?
-            .flush();
+    if let Err(error) = setup_result {
+        for frame in frames.into_iter().chain(page_table_frames) {
+            let _ = deallocate_frame(frame);
+        }
+        let _ = deallocate_frame(root_frame);
+        return Err(error);
     }
 
     Ok(UserAddressSpace {
         root_frame,
-        entry_point: VirtAddr::new(USER_CODE_BASE),
+        entry_point: VirtAddr::new(entry_point),
         stack_pointer: VirtAddr::new(USER_STACK_BASE + PAGE_SIZE),
+        frames,
+        page_table_frames,
     })
+}
+
+fn parse_elf64(image: &[u8]) -> Result<(Vec<ElfSegment>, u64, u64, u64), &'static str> {
+    if image.len() < 64
+        || &image[..4] != b"\x7FELF"
+        || image[4] != 2
+        || image[5] != 1
+        || image[6] != 1
+    {
+        return Err("user program is not a supported ELF64 little-endian image");
+    }
+    let elf_type = read_u16(image, 16)?;
+    if elf_type != 2 || read_u16(image, 18)? != 0x3E {
+        return Err("ELF image must be an x86_64 executable");
+    }
+    if read_u32(image, 20)? != 1 {
+        return Err("ELF image has an unsupported version");
+    }
+    if read_u16(image, 52)? < 64 {
+        return Err("ELF header size is invalid");
+    }
+
+    let entry = read_u64(image, 24)?;
+    let program_header_offset = usize::try_from(read_u64(image, 32)?)
+        .map_err(|_| "ELF program header offset is invalid")?;
+    let program_header_size = usize::from(read_u16(image, 54)?);
+    let program_header_count = usize::from(read_u16(image, 56)?);
+    if program_header_size < 56 || program_header_count == 0 || program_header_count > 128 {
+        return Err("ELF program header table is invalid");
+    }
+    let table_size = program_header_size
+        .checked_mul(program_header_count)
+        .ok_or("ELF program header table overflows")?;
+    let table_end = program_header_offset
+        .checked_add(table_size)
+        .ok_or("ELF program header table overflows")?;
+    if table_end > image.len() {
+        return Err("ELF program header table is outside the image");
+    }
+
+    let mut segments = Vec::new();
+    let mut lowest_address = u64::MAX;
+    let mut highest_address = 0u64;
+    let mut entry_is_executable = false;
+    for index in 0..program_header_count {
+        let header = program_header_offset + index * program_header_size;
+        let segment_type = read_u32(image, header)?;
+        if segment_type == 2 || segment_type == 3 {
+            return Err("dynamically linked ELF images are not supported");
+        }
+        if segment_type != 1 {
+            continue;
+        }
+        let flags = read_u32(image, header + 4)?;
+        let file_offset = usize::try_from(read_u64(image, header + 8)?)
+            .map_err(|_| "ELF segment file offset is invalid")?;
+        let virtual_address = read_u64(image, header + 16)?;
+        let file_size = usize::try_from(read_u64(image, header + 32)?)
+            .map_err(|_| "ELF segment file size is invalid")?;
+        let memory_size = usize::try_from(read_u64(image, header + 40)?)
+            .map_err(|_| "ELF segment memory size is invalid")?;
+        let alignment = read_u64(image, header + 48)?;
+        if memory_size == 0 {
+            continue;
+        }
+        if alignment > 1
+            && (!alignment.is_power_of_two()
+                || virtual_address % alignment != (file_offset as u64) % alignment)
+        {
+            return Err("ELF segment alignment is invalid");
+        }
+        if file_size > memory_size
+            || file_offset
+                .checked_add(file_size)
+                .filter(|end| *end <= image.len())
+                .is_none()
+        {
+            return Err("ELF segment file range is invalid");
+        }
+        let segment_end = virtual_address
+            .checked_add(memory_size as u64)
+            .ok_or("ELF segment address range overflows")?;
+        let page_start = align_down(virtual_address);
+        let page_end = align_up(segment_end);
+        if page_start < PAGE_SIZE || page_end - page_start > MAX_USER_CODE_SIZE as u64 {
+            return Err("ELF segment is outside the supported user address range");
+        }
+        if flags & 0x1 != 0 && entry >= virtual_address && entry < segment_end {
+            entry_is_executable = true;
+        }
+        lowest_address = lowest_address.min(page_start);
+        highest_address = highest_address.max(page_end);
+        segments.push(ElfSegment {
+            file_offset,
+            virtual_address,
+            file_size,
+            memory_size,
+            flags,
+        });
+    }
+
+    if segments.is_empty() || !entry_is_executable {
+        return Err("ELF image has no loadable segment containing its entry point");
+    }
+    if highest_address - lowest_address > MAX_USER_CODE_SIZE as u64 {
+        return Err("ELF load image exceeds the 1 MiB limit");
+    }
+    if lowest_address < PAGE_SIZE || highest_address >= USER_STACK_BASE {
+        return Err("ELF image is outside the supported user address range");
+    }
+    Ok((segments, entry, lowest_address, highest_address))
+}
+
+fn enable_execute_disable() -> Result<(), &'static str> {
+    let max_extended = unsafe { core::arch::x86_64::__cpuid(0x8000_0000) }.eax;
+    if max_extended < 0x8000_0001 {
+        return Err("CPU does not report execute-disable support");
+    }
+    let features = unsafe { core::arch::x86_64::__cpuid(0x8000_0001) };
+    if features.edx & (1 << 20) == 0 {
+        return Err("CPU does not support execute-disable pages");
+    }
+
+    let mut low: u32;
+    let mut high: u32;
+    unsafe {
+        core::arch::asm!(
+            "rdmsr",
+            in("ecx") 0xC000_0080u32,
+            out("eax") low,
+            out("edx") high,
+            options(nomem, nostack, preserves_flags),
+        );
+    }
+    low |= 1 << 11;
+    unsafe {
+        core::arch::asm!(
+            "wrmsr",
+            in("ecx") 0xC000_0080u32,
+            in("eax") low,
+            in("edx") high,
+            options(nomem, nostack, preserves_flags),
+        );
+    }
+    Ok(())
+}
+
+fn read_u16(bytes: &[u8], offset: usize) -> Result<u16, &'static str> {
+    let value = bytes
+        .get(offset..offset + 2)
+        .ok_or("ELF header is truncated")?;
+    Ok(u16::from_le_bytes([value[0], value[1]]))
+}
+
+fn read_u32(bytes: &[u8], offset: usize) -> Result<u32, &'static str> {
+    let value = bytes
+        .get(offset..offset + 4)
+        .ok_or("ELF header is truncated")?;
+    Ok(u32::from_le_bytes([value[0], value[1], value[2], value[3]]))
+}
+
+fn read_u64(bytes: &[u8], offset: usize) -> Result<u64, &'static str> {
+    let value = bytes
+        .get(offset..offset + 8)
+        .ok_or("ELF header is truncated")?;
+    Ok(u64::from_le_bytes([
+        value[0], value[1], value[2], value[3], value[4], value[5], value[6], value[7],
+    ]))
+}
+
+pub fn destroy_user_address_space(address_space: UserAddressSpace) -> Result<(), &'static str> {
+    let mut first_error = None;
+    for frame in address_space
+        .frames
+        .into_iter()
+        .chain(address_space.page_table_frames)
+        .chain(core::iter::once(address_space.root_frame))
+    {
+        if let Err(error) = deallocate_frame(frame) {
+            first_error.get_or_insert(error);
+        }
+    }
+    first_error.map_or(Ok(()), Err)
 }
 
 pub unsafe fn activate_address_space(root_frame: PhysFrame<Size4KiB>) {
@@ -498,7 +751,10 @@ pub unsafe fn map_page(
     flags: PageTableFlags,
 ) -> Result<(), x86_64::structures::paging::mapper::MapToError<Size4KiB>> {
     let mut mapper = unsafe { mapper(VirtAddr::new(PHYSICAL_MEMORY_OFFSET)) };
-    let mut frame_allocator = PageTableFrameAllocator;
+    let mut page_table_frames = Vec::new();
+    let mut frame_allocator = PageTableFrameAllocator {
+        frames: &mut page_table_frames,
+    };
     unsafe {
         mapper
             .map_to(page, frame, flags, &mut frame_allocator)?
@@ -520,11 +776,15 @@ pub fn virt_to_phys(addr: VirtAddr) -> Option<PhysAddr> {
         .map(|frame| frame.start_address() + u64::from(addr.page_offset()))
 }
 
-struct PageTableFrameAllocator;
+struct PageTableFrameAllocator<'a> {
+    frames: &'a mut Vec<PhysFrame<Size4KiB>>,
+}
 
-unsafe impl x86_64::structures::paging::FrameAllocator<Size4KiB> for PageTableFrameAllocator {
+unsafe impl x86_64::structures::paging::FrameAllocator<Size4KiB> for PageTableFrameAllocator<'_> {
     fn allocate_frame(&mut self) -> Option<PhysFrame<Size4KiB>> {
-        crate::memory::allocate_frame()
+        let frame = crate::memory::allocate_frame()?;
+        self.frames.push(frame);
+        Some(frame)
     }
 }
 

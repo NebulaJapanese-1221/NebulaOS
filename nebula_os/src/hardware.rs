@@ -126,15 +126,16 @@ pub fn init(boot_info_address: u64) -> Result<(), &'static str> {
             None
         }
     };
-    let local_apic = acpi
-        .as_ref()
-        .and_then(|info| match LocalApic::initialize(info.local_apic_address) {
-            Ok(apic) => Some(apic),
-            Err(error) => {
-                crate::serial_print!("Local APIC initialization unavailable: {}\n", error);
-                None
-            }
-        });
+    let local_apic =
+        acpi.as_ref().and_then(
+            |info| match LocalApic::initialize(info.local_apic_address) {
+                Ok(apic) => Some(apic),
+                Err(error) => {
+                    crate::serial_print!("Local APIC initialization unavailable: {}\n", error);
+                    None
+                }
+            },
+        );
     if let (Some(info), Some(apic)) = (acpi.as_ref(), local_apic.as_ref()) {
         match configure_io_apics(info, apic) {
             Ok(()) => {
@@ -285,12 +286,7 @@ pub fn send_apic_eoi() -> bool {
 }
 
 pub fn set_apic_irq_mask(irq: u8, masked: bool) -> bool {
-    let route = match IO_APIC_ROUTES
-        .lock()
-        .get(irq as usize)
-        .copied()
-        .flatten()
-    {
+    let route = match IO_APIC_ROUTES.lock().get(irq as usize).copied().flatten() {
         Some(route) => route,
         None => return false,
     };
@@ -304,10 +300,7 @@ pub fn set_apic_irq_mask(irq: u8, masked: bool) -> bool {
     true
 }
 
-fn configure_io_apics(
-    info: &AcpiInfo,
-    local_apic: &LocalApic,
-) -> Result<(), &'static str> {
+fn configure_io_apics(info: &AcpiInfo, local_apic: &LocalApic) -> Result<(), &'static str> {
     if info.io_apics.is_empty() {
         return Err("ACPI MADT contains no IO APICs");
     }
@@ -371,8 +364,8 @@ fn configure_io_apics(
             .map(|(io_apic, _)| io_apic)
             .ok_or("IO APIC range has no controller")?;
         let pin = global_interrupt - io_apic.global_interrupt_base;
-        let register = u8::try_from(0x10 + pin * 2)
-            .map_err(|_| "IO APIC redirection table is too large")?;
+        let register =
+            u8::try_from(0x10 + pin * 2).map_err(|_| "IO APIC redirection table is too large")?;
         let mut low = u32::from(32 + irq) | (1 << 16);
         let high = u32::from(local_apic.id()) << 24;
         if override_entry.is_some_and(|entry| entry.active_low) {
@@ -475,6 +468,32 @@ pub fn enable_pci_memory_and_bus_mastering(device: PciDevice) {
     );
 }
 
+pub fn enable_pci_io_and_bus_mastering(device: PciDevice) {
+    let command = pci_read_config(device.bus, device.device, device.function, 0x04) as u16;
+    pci_write_config(
+        device.bus,
+        device.device,
+        device.function,
+        0x04,
+        u32::from(command | 1 | (1 << 2)),
+    );
+}
+
+pub fn pci_io_bar(device: PciDevice, index: u8) -> Result<u16, &'static str> {
+    if index >= 6 {
+        return Err("PCI BAR index is out of range");
+    }
+    let low = pci_read_config(device.bus, device.device, device.function, 0x10 + index * 4);
+    if low & 1 == 0 {
+        return Err("PCI BAR is not an I/O BAR");
+    }
+    let base = (low & !0x3) as u16;
+    if base == 0 {
+        return Err("PCI I/O BAR is unassigned");
+    }
+    Ok(base)
+}
+
 pub fn pci_memory_bar(device: PciDevice, index: u8) -> Result<u64, &'static str> {
     if index >= 6 {
         return Err("PCI BAR index is out of range");
@@ -547,10 +566,7 @@ fn discover_acpi(boot_info: &BootInformation) -> Result<AcpiInfo, &'static str> 
         return Err("ACPI root table has a malformed entry list");
     }
 
-    let entries = table_bytes(
-        root_address + ACPI_HEADER_SIZE as u64,
-        entries_length,
-    )?;
+    let entries = table_bytes(root_address + ACPI_HEADER_SIZE as u64, entries_length)?;
     for entry in entries.chunks_exact(entry_width) {
         let table_address = if entry_width == 8 {
             u64::from_le_bytes(entry.try_into().unwrap())
@@ -582,8 +598,7 @@ fn parse_madt(
     }
 
     let bytes = table_bytes(address, length)?;
-    let mut local_apic_address =
-        u64::from(u32::from_le_bytes(bytes[36..40].try_into().unwrap()));
+    let mut local_apic_address = u64::from(u32::from_le_bytes(bytes[36..40].try_into().unwrap()));
     let mut io_apics = Vec::new();
     let mut interrupt_overrides = Vec::new();
     let mut offset = 44;
@@ -599,8 +614,7 @@ fn parse_madt(
         let entry = &bytes[offset..offset + entry_length];
         match entry_type {
             1 if entry_length >= 12 => {
-                let io_apic_address =
-                    u32::from_le_bytes(entry[4..8].try_into().unwrap());
+                let io_apic_address = u32::from_le_bytes(entry[4..8].try_into().unwrap());
                 if io_apic_address % 4096 != 0
                     || u64::from(io_apic_address) + 4096 > MAX_MAPPED_PHYSICAL_ADDRESS
                 {
@@ -609,14 +623,11 @@ fn parse_madt(
                 io_apics.push(IoApicInfo {
                     id: entry[2],
                     address: io_apic_address,
-                    global_interrupt_base: u32::from_le_bytes(
-                        entry[8..12].try_into().unwrap(),
-                    ),
+                    global_interrupt_base: u32::from_le_bytes(entry[8..12].try_into().unwrap()),
                 });
             }
             5 if entry_length >= 12 => {
-                local_apic_address =
-                    u64::from_le_bytes(entry[4..12].try_into().unwrap());
+                local_apic_address = u64::from_le_bytes(entry[4..12].try_into().unwrap());
             }
             2 if entry_length >= 10 && entry[2] == 0 && entry[3] < 16 => {
                 let flags = u16::from_le_bytes(entry[8..10].try_into().unwrap());
@@ -656,8 +667,8 @@ fn read_sdt_header(address: u64) -> Result<AcpiSdtHeader, &'static str> {
     {
         return Err("ACPI table header is outside the mapped physical range");
     }
-    let pointer = crate::memory::phys_to_virt(x86_64::PhysAddr::new(address))
-        .as_ptr::<AcpiSdtHeader>();
+    let pointer =
+        crate::memory::phys_to_virt(x86_64::PhysAddr::new(address)).as_ptr::<AcpiSdtHeader>();
     let header = unsafe { ptr::read_unaligned(pointer) };
     let length = header.length as usize;
     if !(ACPI_HEADER_SIZE..=MAX_ACPI_TABLE_SIZE).contains(&length)
@@ -685,7 +696,6 @@ fn table_bytes(address: u64, length: usize) -> Result<&'static [u8], &'static st
     if end > MAX_MAPPED_PHYSICAL_ADDRESS {
         return Err("ACPI table is outside the mapped physical range");
     }
-    let pointer = crate::memory::phys_to_virt(x86_64::PhysAddr::new(address))
-        .as_ptr::<u8>();
+    let pointer = crate::memory::phys_to_virt(x86_64::PhysAddr::new(address)).as_ptr::<u8>();
     Ok(unsafe { core::slice::from_raw_parts(pointer, length) })
 }

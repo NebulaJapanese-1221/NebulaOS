@@ -280,7 +280,15 @@ fn write_line(
     foreground: Color,
     background: Color,
 ) {
-    write_line_limited(window, column, row, text, usize::MAX, foreground, background);
+    write_line_limited(
+        window,
+        column,
+        row,
+        text,
+        usize::MAX,
+        foreground,
+        background,
+    );
 }
 
 fn write_line_limited(

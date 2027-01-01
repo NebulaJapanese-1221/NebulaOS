@@ -83,20 +83,19 @@ extern "C" {
 enum TaskState {
     Runnable,
     Terminated,
+    Reaped,
 }
 
 enum TaskKind {
     Kernel(fn() -> !),
-    User {
-        entry: VirtAddr,
-        stack: VirtAddr,
-    },
+    User { entry: VirtAddr, stack: VirtAddr },
 }
 
 struct Task {
     stack: Vec<u8>,
     stack_pointer: usize,
     root_frame: PhysFrame<Size4KiB>,
+    user_address_space: Option<UserAddressSpace>,
     kind: TaskKind,
     state: TaskState,
 }
@@ -121,21 +120,15 @@ impl Scheduler {
     }
 
     fn next_task(&self) -> Option<usize> {
-        if self.current.is_none() {
-            return self
-                .tasks
-                .iter()
-                .position(|task| task.state == TaskState::Runnable);
+        if self.tasks.is_empty() {
+            return None;
         }
 
-        let current = self.current.unwrap();
-        self.tasks
-            .iter()
-            .enumerate()
-            .skip(current + 1)
-            .find_map(|(index, task)| {
-                (task.state == TaskState::Runnable).then_some(index)
-            })
+        let start = self.current.unwrap_or(self.tasks.len() - 1);
+        (1..=self.tasks.len()).find_map(|offset| {
+            let index = (start + offset) % self.tasks.len();
+            (self.tasks[index].state == TaskState::Runnable).then_some(index)
+        })
     }
 }
 
@@ -169,27 +162,26 @@ pub fn spawn_kernel_task(entry: fn() -> !) -> Result<usize, &'static str> {
             .kernel_root
             .ok_or("scheduler is not initialized")
     })?;
-    add_task(TaskKind::Kernel(entry), root_frame)
+    add_task(TaskKind::Kernel(entry), root_frame, None)
 }
 
-pub fn spawn_user_program(code: &[u8]) -> Result<usize, &'static str> {
-    let UserAddressSpace {
-        root_frame,
-        entry_point,
-        stack_pointer,
-    } = crate::memory::create_user_address_space(code)?;
+pub fn spawn_user_program(elf_image: &[u8]) -> Result<usize, &'static str> {
+    let address_space = crate::memory::create_user_address_space(elf_image)?;
+    let root_frame = address_space.root_frame;
     add_task(
         TaskKind::User {
-            entry: entry_point,
-            stack: stack_pointer,
+            entry: address_space.entry_point,
+            stack: address_space.stack_pointer,
         },
         root_frame,
+        Some(address_space),
     )
 }
 
 fn add_task(
     kind: TaskKind,
     root_frame: PhysFrame<Size4KiB>,
+    mut user_address_space: Option<UserAddressSpace>,
 ) -> Result<usize, &'static str> {
     let mut stack = vec![0; KERNEL_STACK_SIZE];
     let stack_top = (stack.as_mut_ptr() as usize + stack.len()) & !0xF;
@@ -200,12 +192,10 @@ fn add_task(
     unsafe {
         let words = initial_stack as *mut usize;
         core::ptr::write_bytes(words, 0, 8);
-        words
-            .add(6)
-            .write(task_bootstrap as *const () as usize);
+        words.add(6).write(task_bootstrap as *const () as usize);
     }
 
-    x86_64::instructions::interrupts::without_interrupts(|| {
+    let result = x86_64::instructions::interrupts::without_interrupts(|| {
         let mut scheduler = SCHEDULER.lock();
         if !scheduler.initialized {
             return Err("scheduler is not initialized");
@@ -215,11 +205,20 @@ fn add_task(
             stack,
             stack_pointer: initial_stack,
             root_frame,
+            user_address_space: user_address_space.take(),
             kind,
             state: TaskState::Runnable,
         });
         Ok(id)
-    })
+    });
+    if result.is_err() {
+        if let Some(address_space) = user_address_space {
+            if let Err(error) = crate::memory::destroy_user_address_space(address_space) {
+                crate::serial_println!("failed to reclaim rejected user address space: {}", error);
+            }
+        }
+    }
+    result
 }
 
 fn timer_tick() {
@@ -231,8 +230,8 @@ pub fn yield_now() {
 }
 
 fn schedule() {
-    let interrupts_were_enabled =
-        x86_64::registers::rflags::read().contains(x86_64::registers::rflags::RFlags::INTERRUPT_FLAG);
+    let interrupts_were_enabled = x86_64::registers::rflags::read()
+        .contains(x86_64::registers::rflags::RFlags::INTERRUPT_FLAG);
     x86_64::instructions::interrupts::disable();
     let transition = {
         let mut scheduler = SCHEDULER.lock();
@@ -240,7 +239,7 @@ fn schedule() {
             None
         } else {
             let next = scheduler.next_task();
-            if scheduler.current.is_none() && next.is_none() {
+            if scheduler.current == next {
                 None
             } else if let Some(kernel_root) = scheduler.kernel_root {
                 let old_stack = match scheduler.current {
@@ -277,6 +276,7 @@ fn schedule() {
             );
             nebula_context_switch(old_stack, next_stack);
         }
+        reap_terminated_tasks();
     }
     if interrupts_were_enabled {
         x86_64::instructions::interrupts::enable();
@@ -286,10 +286,11 @@ fn schedule() {
 fn task_bootstrap() -> ! {
     let (kind, root_frame, kernel_stack_top) = {
         let scheduler = SCHEDULER.lock();
-        let index = scheduler.current.expect("task bootstrap without a current task");
+        let index = scheduler
+            .current
+            .expect("task bootstrap without a current task");
         let task = &scheduler.tasks[index];
-        let stack_top =
-            (task.stack.as_ptr() as usize + task.stack.len()) & !0xF;
+        let stack_top = (task.stack.as_ptr() as usize + task.stack.len()) & !0xF;
         let kind = match &task.kind {
             TaskKind::Kernel(entry) => TaskKind::Kernel(*entry),
             TaskKind::User { entry, stack } => TaskKind::User {
@@ -306,12 +307,10 @@ fn task_bootstrap() -> ! {
             x86_64::instructions::interrupts::enable();
             entry()
         }
-        TaskKind::User { entry, stack } => {
-            unsafe {
-                crate::memory::activate_address_space(root_frame);
-                enter_user_mode(entry, stack);
-            }
-        }
+        TaskKind::User { entry, stack } => unsafe {
+            crate::memory::activate_address_space(root_frame);
+            enter_user_mode(entry, stack);
+        },
     }
 }
 
@@ -361,6 +360,29 @@ fn terminate_current_task() {
         let mut scheduler = SCHEDULER.lock();
         if let Some(index) = scheduler.current {
             scheduler.tasks[index].state = TaskState::Terminated;
+        }
+    });
+}
+
+fn reap_terminated_tasks() {
+    x86_64::instructions::interrupts::without_interrupts(|| {
+        let mut scheduler = SCHEDULER.lock();
+        let current = scheduler.current;
+        let kernel_root = scheduler.kernel_root;
+        for (index, task) in scheduler.tasks.iter_mut().enumerate() {
+            if task.state != TaskState::Terminated || current == Some(index) {
+                continue;
+            }
+            if let Some(address_space) = task.user_address_space.take() {
+                if let Err(error) = crate::memory::destroy_user_address_space(address_space) {
+                    crate::serial_println!("failed to reclaim user address space: {}", error);
+                }
+            }
+            task.stack.clear();
+            if let Some(kernel_root) = kernel_root {
+                task.root_frame = kernel_root;
+            }
+            task.state = TaskState::Reaped;
         }
     });
 }

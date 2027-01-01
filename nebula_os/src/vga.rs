@@ -12,7 +12,7 @@
 // - The first byte (8 bits) represents the ASCII code of the character. This determines which character is displayed at that position
 // - The second byte (8 bits) represents character's attributes: 0-3 bits for foreground color (with 4 bits you can select 16 different numbers, each one corresponding to a different color), 4-6 for background color (with 3 bits you can select 8 different numbers, each one corresponding to a different color) and the 7th bit to decide if the character will blink on the screen
 //
-//      COLOR   |   FORE    |   BACK   
+//      COLOR   |   FORE    |   BACK
 //  ------------|-----------|----------
 //      Black   |   0000    |   000
 //      Blue    |   0001    |   001
@@ -31,12 +31,12 @@
 //      Yellow  |   1110    |   N/A
 //      White   |   1111    |   N/A
 
+use alloc::format;
+use alloc::string::String;
 use core::fmt; // The fmt module provides essential stuff for text output, like 'fmt::Write', 'fmt::Display' and 'fmt::Debug'
 use lazy_static::lazy_static; // lazy_static is used to initialize commands to be done only once at the beginning of the program and not in future (like a "bootloader" of the code)
 use spin::Mutex; // Mutex ensures only one thread or execution context can access a particular resource at a time. In this case, it ensures that only one part of the code can access the WRITER at once, which is crucial for preventing concurrent access issues
 use volatile::Volatile; // Useful to make sure that all commands are executed in the right order, following the code
-use alloc::string::String;
-use alloc::format;
 
 // Let's define a code to be executed only once
 lazy_static! {
@@ -51,7 +51,8 @@ lazy_static! {
 }
 
 // The standard color palette in VGA text mode.
-#[allow(dead_code)] // This attribute is a compiler directive that tells Rust to suppress warnings about unused code. It’s likely added here because some colors may not be used yet, and this prevents the compiler from issuing a warning
+#[allow(dead_code)]
+// This attribute is a compiler directive that tells Rust to suppress warnings about unused code. It’s likely added here because some colors may not be used yet, and this prevents the compiler from issuing a warning
 #[derive(Debug, Clone, Copy, PartialEq, Eq)] // This tells Rust to automatically generate implementations for these traits
 #[repr(u8)] // Specifies that each 'Color' value is stored as an u8 (8-bit unsigned integer)
 pub enum Color {
@@ -145,7 +146,7 @@ struct Buffer {
 // This struct manages writing text to the VGA buffer
 pub struct Writer {
     column_position: usize, // Tracks the current position within a line (or column) on the screen
-    color_code: ColorCode, // Stores the color in which characters will be printed
+    color_code: ColorCode,  // Stores the color in which characters will be printed
     buffer: &'static mut Buffer, // A mutable reference to a Buffer that has a static lifetime. This reference points to the entire VGA text buffer in memory
 }
 
@@ -168,10 +169,10 @@ impl Writer {
                 if self.column_position >= BUFFER_WIDTH {
                     self.new_line();
                 }
-    
+
                 let row = BUFFER_HEIGHT - 1;
                 let col = self.column_position;
-    
+
                 let color_code = self.color_code;
                 self.buffer.chars[row][col].write(ScreenChar {
                     ascii_character: byte,
@@ -180,7 +181,7 @@ impl Writer {
                 self.column_position += 1;
             }
         }
-    }    
+    }
 
     // Calculate the length of the current prompt (includes the folder path and "> ")
     fn prompt_length(&self) -> usize {
@@ -197,12 +198,14 @@ impl Writer {
                     let prompt_length = self.prompt_length();
                     if self.column_position > prompt_length {
                         self.column_position -= 1;
-                        self.buffer.chars[BUFFER_HEIGHT - 1][self.column_position].write(ScreenChar {
-                            ascii_character: b' ',
-                            color_code: self.color_code,
-                        });
+                        self.buffer.chars[BUFFER_HEIGHT - 1][self.column_position].write(
+                            ScreenChar {
+                                ascii_character: b' ',
+                                color_code: self.color_code,
+                            },
+                        );
                     }
-                },
+                }
                 // Printable ASCII character or newline
                 0x20..=0x7e | b'\n' => self.write_byte(byte),
                 // Unrecognized characters
@@ -213,7 +216,7 @@ impl Writer {
 
     fn get_prompt(&self) -> String {
         format!("> ")
-    }  
+    }
 
     pub fn new_line(&mut self) {
         // Move all rows up
@@ -225,7 +228,7 @@ impl Writer {
         }
         self.clear_row(BUFFER_HEIGHT - 1);
         self.column_position = 0;
-    } 
+    }
 
     // Clears a row by overwriting it with blank characters.
     fn clear_row(&mut self, row: usize) {

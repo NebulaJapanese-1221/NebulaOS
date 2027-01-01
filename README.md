@@ -10,10 +10,9 @@ It is a fork of ParvaOS by Francesco Giannice
 - 512 MiB RAM (tested configuration; the actual minimum has not been measured).
 - GRUB 2 with Multiboot2 support.
 - RGB framebuffer in 24-bit or 32-bit mode; 800x600 or higher is recommended.
-- PS/2 keyboard for interactive input. A mouse and ATA disk are optional.
+- PS/2 keyboard or a boot-protocol USB HID keyboard on an xHCI controller for
+  interactive input. A mouse and ATA or USB mass-storage disk are optional.
 
-NebulaOS supports up to 64 GiB of physical memory. USB controller initialization
-is present, but USB devices are not yet usable for keyboard, mouse, or storage.
 
 ## How to run NebulaOS?
 

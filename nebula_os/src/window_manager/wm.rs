@@ -291,15 +291,23 @@ impl WindowManager {
     }
 }
 
-const APP_ICONS: [AppIcon; 5] = [
+const APP_ICONS: [AppIcon; 6] = [
     AppIcon::Terminal,
     AppIcon::Files,
     AppIcon::Clock,
     AppIcon::Settings,
     AppIcon::Partitions,
+    AppIcon::Browser,
 ];
-const APP_LABELS: [&[u8]; 5] = [b"Terminal", b"Files", b"Clock", b"Settings", b"Partitions"];
-const DESKTOP_ICON_COLUMNS: [usize; 5] = [1, 11, 21, 31, 41];
+const APP_LABELS: [&[u8]; 6] = [
+    b"Terminal",
+    b"Files",
+    b"Clock",
+    b"Settings",
+    b"Partitions",
+    b"Browser",
+];
+const DESKTOP_ICON_COLUMNS: [usize; 6] = [1, 11, 21, 31, 41, 55];
 
 fn draw_desktop_icons(buffer: &mut Buffer2D) {
     for (index, label) in APP_LABELS.iter().enumerate() {
@@ -326,7 +334,7 @@ fn draw_start_menu(buffer: &mut Buffer2D) {
         buffer[8][2 + offset] =
             ScreenChar::new(character, ColorCode::new(Color::LightCyan, Color::DarkGray));
     }
-    for (offset, character) in b"F1 menu  1-5 launch".iter().copied().enumerate() {
+    for (offset, character) in b"F1 menu  1-6 launch".iter().copied().enumerate() {
         buffer[9][2 + offset] =
             ScreenChar::new(character, ColorCode::new(Color::LightGray, Color::DarkGray));
     }
@@ -335,8 +343,7 @@ fn draw_start_menu(buffer: &mut Buffer2D) {
         let row = 10 + index / 2 * 3;
         let column = index % 2 * 25;
         for col in column..column + 25 {
-            buffer[row][col] =
-                ScreenChar::new(b' ', ColorCode::new(Color::White, Color::Black));
+            buffer[row][col] = ScreenChar::new(b' ', ColorCode::new(Color::White, Color::Black));
         }
         for (offset, character) in label.iter().enumerate() {
             buffer[row + 1][column + 4 + offset] =
@@ -486,12 +493,14 @@ pub fn gui(framebuffer: &mut Framebuffer) -> ! {
     let mut wm = WindowManager::new();
     let mut file_manager_state = crate::apps::file_manager::FileManagerState::new();
     let mut partition_manager_state = crate::apps::partition_manager::PartitionManagerState::new();
+    let mut browser_state = crate::apps::browser::BrowserState::new();
     for mut window in [
         crate::apps::terminal::create_window(),
         file_manager_state.create_window(),
         crate::apps::clock::create_window(),
         crate::apps::settings::create_window(),
         partition_manager_state.create_window(),
+        browser_state.create_window(),
     ] {
         window.is_open = false;
         wm.add(window);
@@ -555,7 +564,7 @@ pub fn gui(framebuffer: &mut Framebuffer) -> ! {
                 menu_open = !menu_open;
                 continue;
             }
-            if menu_open && (b'1'..=b'5').contains(&ch) {
+            if menu_open && (b'1'..=b'6').contains(&ch) {
                 wm.launch((ch - b'1') as usize);
                 menu_open = false;
                 continue;
@@ -565,6 +574,8 @@ pub fn gui(framebuffer: &mut Framebuffer) -> ! {
                     file_manager_state.handle_key(focused, ch);
                 } else if focused.name == "Partition Manager" {
                     partition_manager_state.handle_key(focused, ch);
+                } else if focused.name == "Browser" {
+                    browser_state.handle_key(focused, ch);
                 } else {
                     handle_input(focused, ch, &mut preferences);
                 }

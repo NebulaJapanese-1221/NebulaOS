@@ -4,26 +4,27 @@
 
 extern crate alloc;
 
-pub mod serial;
-pub mod vga;
-pub mod graphics;
-pub mod mouse;
-pub mod partition;
-pub mod interrupts;
+pub mod allocator;
+pub mod apps;
+pub mod ata;
 pub mod exception;
 pub mod gdt;
-pub mod memory;
+pub mod graphics;
 pub mod hardware;
-pub mod xhci;
-pub mod allocator;
-pub mod window_manager;
-pub mod apps;
+pub mod interrupts;
+pub mod keyboard;
+pub mod memory;
+pub mod mouse;
 pub mod nebula_fs;
+pub mod network;
+pub mod partition;
 pub mod process;
 pub mod scheduler;
+pub mod serial;
 pub mod time;
-pub mod ata;
-pub mod keyboard;
+pub mod vga;
+pub mod window_manager;
+pub mod xhci;
 use core::fmt::Write;
 use x86_64::instructions::port::Port;
 
@@ -75,6 +76,7 @@ pub extern "C" fn kernel_main(boot_info_ptr: u64) -> ! {
     hardware::init(boot_info_ptr)
         .unwrap_or_else(|error| panic!("Hardware discovery failed: {}", error));
     xhci::init();
+    network::init();
     ata::init();
     framebuffer.draw_boot_screen("Initializing keyboard and mouse", 55);
 
@@ -84,8 +86,7 @@ pub extern "C" fn kernel_main(boot_info_ptr: u64) -> ! {
     }
 
     framebuffer.draw_boot_screen("Starting scheduler", 78);
-    scheduler::init()
-        .unwrap_or_else(|error| panic!("Scheduler initialization failed: {}", error));
+    scheduler::init().unwrap_or_else(|error| panic!("Scheduler initialization failed: {}", error));
 
     framebuffer.draw_boot_screen("Starting the desktop", 100);
     serial_print!(

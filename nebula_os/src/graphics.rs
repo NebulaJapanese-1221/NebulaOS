@@ -13,6 +13,7 @@ pub enum AppIcon {
     Clock,
     Settings,
     Partitions,
+    Browser,
 }
 
 pub struct Framebuffer {
@@ -338,6 +339,14 @@ impl Framebuffer {
                 self.fill_rect(x + 9, y + 10, 18, 4, [43, 107, 133]);
                 self.fill_rect(x + 9, y + 17, 18, 3, [67, 144, 166]);
                 self.fill_rect(x + 9, y + 23, 18, 3, [96, 167, 178]);
+            }
+            AppIcon::Browser => {
+                self.fill_rect(x, y, 36, 36, [23, 85, 142]);
+                self.fill_circle(x + 18, y + 18, 13, [219, 241, 255]);
+                self.draw_circle(x + 18, y + 18, 13, [73, 177, 231]);
+                self.draw_line(x + 6, y + 18, x + 30, y + 18, [48, 111, 164]);
+                self.draw_line(x + 18, y + 6, x + 18, y + 30, [48, 111, 164]);
+                self.draw_circle(x + 18, y + 18, 7, [48, 111, 164]);
             }
         }
     }

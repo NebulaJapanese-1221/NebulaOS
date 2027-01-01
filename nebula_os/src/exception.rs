@@ -5,38 +5,38 @@ use x86_64::structures::idt::{InterruptStackFrame, PageFaultErrorCode};
 
 /// Exception names for lookup
 const EXCEPTION_NAMES: [&str; 32] = [
-    "Divide By Zero",           // 0
-    "Debug",                    // 1
-    "Non-Maskable Interrupt",   // 2
-    "Breakpoint",               // 3
-    "Overflow",                 // 4
-    "Bound Range Exceeded",     // 5
-    "Invalid Opcode",           // 6
-    "Device Not Available",     // 7
-    "Double Fault",             // 8
+    "Divide By Zero",              // 0
+    "Debug",                       // 1
+    "Non-Maskable Interrupt",      // 2
+    "Breakpoint",                  // 3
+    "Overflow",                    // 4
+    "Bound Range Exceeded",        // 5
+    "Invalid Opcode",              // 6
+    "Device Not Available",        // 7
+    "Double Fault",                // 8
     "Coprocessor Segment Overrun", // 9
-    "Invalid TSS",              // 10
-    "Segment Not Present",      // 11
-    "Stack Segment Fault",      // 12
-    "General Protection Fault", // 13
-    "Page Fault",               // 14
-    "Reserved",                 // 15 (Intel reserved)
-    "x87 Floating-Point",       // 16
-    "Alignment Check",          // 17
-    "Machine Check",            // 18
-    "SIMD Floating-Point",      // 19
-    "Reserved",                 // 20
-    "Reserved",                 // 21
-    "Reserved",                 // 22
-    "Reserved",                 // 23
-    "Reserved",                 // 24
-    "Reserved",                 // 25
-    "Reserved",                 // 26
-    "Reserved",                 // 27
-    "Reserved",                 // 28
-    "Reserved",                 // 29
-    "Reserved",                 // 30
-    "Reserved",                 // 31
+    "Invalid TSS",                 // 10
+    "Segment Not Present",         // 11
+    "Stack Segment Fault",         // 12
+    "General Protection Fault",    // 13
+    "Page Fault",                  // 14
+    "Reserved",                    // 15 (Intel reserved)
+    "x87 Floating-Point",          // 16
+    "Alignment Check",             // 17
+    "Machine Check",               // 18
+    "SIMD Floating-Point",         // 19
+    "Reserved",                    // 20
+    "Reserved",                    // 21
+    "Reserved",                    // 22
+    "Reserved",                    // 23
+    "Reserved",                    // 24
+    "Reserved",                    // 25
+    "Reserved",                    // 26
+    "Reserved",                    // 27
+    "Reserved",                    // 28
+    "Reserved",                    // 29
+    "Reserved",                    // 30
+    "Reserved",                    // 31
 ];
 
 /// Handle a CPU exception with full register dump

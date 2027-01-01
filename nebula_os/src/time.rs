@@ -1,4 +1,4 @@
-use core::sync::atomic::{spin_loop_hint, AtomicUsize, AtomicU64, Ordering};
+use core::sync::atomic::{spin_loop_hint, AtomicU64, AtomicUsize, Ordering};
 use x86_64::instructions::hlt;
 use x86_64::instructions::interrupts;
 use x86_64::instructions::port::Port;
@@ -6,12 +6,12 @@ use x86_64::instructions::port::Port;
 // CMOS RTC register addresses
 #[repr(u8)]
 enum RtcRegister {
-    Second  = 0x00,
-    Minute  = 0x02,
-    Hour    = 0x04,
-    Day     = 0x07,
-    Month   = 0x08,
-    Year    = 0x09,
+    Second = 0x00,
+    Minute = 0x02,
+    Hour = 0x04,
+    Day = 0x07,
+    Month = 0x08,
+    Year = 0x09,
     StatusA = 0x0A,
     StatusB = 0x0B,
     StatusC = 0x0C,
@@ -20,22 +20,22 @@ enum RtcRegister {
 // Simple struct to hold a full RTC timestamp
 #[derive(Debug)]
 pub struct RtcTime {
-    pub year:   u16,
-    pub month:  u8,
-    pub day:    u8,
-    pub hour:   u8,
+    pub year: u16,
+    pub month: u8,
+    pub day: u8,
+    pub hour: u8,
     pub minute: u8,
     pub second: u8,
 }
 
 // Programmable Interval Timer constants
-const PIT_FREQUENCY: f64 = 3_579_545.0 / 3.0;  // ~1.193 MHz input clock / 3
-const PIT_DIVIDER:   usize = 1193;             // divisor for ~1 ms tick
-const PIT_INTERVAL:  f64   = (PIT_DIVIDER as f64) / PIT_FREQUENCY;
+const PIT_FREQUENCY: f64 = 3_579_545.0 / 3.0; // ~1.193 MHz input clock / 3
+const PIT_DIVIDER: usize = 1193; // divisor for ~1 ms tick
+const PIT_INTERVAL: f64 = (PIT_DIVIDER as f64) / PIT_FREQUENCY;
 
-static PIT_TICKS:              AtomicUsize = AtomicUsize::new(0);
-static LAST_RTC_UPDATE:        AtomicUsize = AtomicUsize::new(0);
-static CLOCKS_PER_NANOSECOND:  AtomicU64   = AtomicU64::new(0);
+static PIT_TICKS: AtomicUsize = AtomicUsize::new(0);
+static LAST_RTC_UPDATE: AtomicUsize = AtomicUsize::new(0);
+static CLOCKS_PER_NANOSECOND: AtomicU64 = AtomicU64::new(0);
 
 // Returns the number of PIT ticks since boot.
 pub fn ticks() -> usize {
@@ -71,7 +71,7 @@ pub fn read_rtc() -> RtcTime {
     // Use 8-bit I/O ports for RTC address and data
     let mut addr: Port<u8> = Port::new(0x70);
     let mut data: Port<u8> = Port::new(0x71);
-    
+
     // Enable 24-hour mode in StatusB: set bit 1
     unsafe {
         addr.write(RtcRegister::StatusB as u8 | 0x80);
@@ -100,10 +100,10 @@ pub fn read_rtc() -> RtcTime {
     let mut time = RtcTime {
         second: read(RtcRegister::Second),
         minute: read(RtcRegister::Minute),
-        hour:   read(RtcRegister::Hour),
-        day:    read(RtcRegister::Day),
-        month:  read(RtcRegister::Month),
-        year:   read(RtcRegister::Year) as u16,
+        hour: read(RtcRegister::Hour),
+        day: read(RtcRegister::Day),
+        month: read(RtcRegister::Month),
+        year: read(RtcRegister::Year) as u16,
     };
 
     // If data is in BCD format (StatusB bit 2 = 0), convert to binary
@@ -112,10 +112,10 @@ pub fn read_rtc() -> RtcTime {
         let bcd_to_bin = |n: u8| (n & 0x0F) + ((n >> 4) * 10);
         time.second = bcd_to_bin(time.second);
         time.minute = bcd_to_bin(time.minute);
-        time.hour   = bcd_to_bin(time.hour & 0x7F);
-        time.day    = bcd_to_bin(time.day);
-        time.month  = bcd_to_bin(time.month);
-        time.year   = bcd_to_bin(time.year as u8) as u16;
+        time.hour = bcd_to_bin(time.hour & 0x7F);
+        time.day = bcd_to_bin(time.day);
+        time.month = bcd_to_bin(time.month);
+        time.year = bcd_to_bin(time.year as u8) as u16;
     }
 
     // CMOS year is stored as year - 2000
@@ -154,7 +154,7 @@ pub fn uptime() -> f64 {
 pub fn realtime() -> f64 {
     let t = read_rtc();
     let secs = days_since_epoch(t.year, t.month, t.day) * 86400
-        + (t.hour   as u64) * 3600
+        + (t.hour as u64) * 3600
         + (t.minute as u64) * 60
         + (t.second as u64);
 
@@ -185,11 +185,11 @@ pub fn init() {
     // Program PIT for periodic interrupts
     let divider = PIT_DIVIDER.min(65535) as u16;
     interrupts::without_interrupts(|| {
-        let mut cmd:  Port<u8> = Port::new(0x43);
+        let mut cmd: Port<u8> = Port::new(0x43);
         let mut data: Port<u8> = Port::new(0x40);
         unsafe {
-            cmd.write(0x36u8);           // Channel 0, lobyte/hibyte, mode 3
-            data.write(divider as u8);   // Low byte
+            cmd.write(0x36u8); // Channel 0, lobyte/hibyte, mode 3
+            data.write(divider as u8); // Low byte
             data.write((divider >> 8) as u8); // High byte
         }
     });

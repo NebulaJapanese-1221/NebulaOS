@@ -139,7 +139,10 @@ macro_rules! exception_with_error_u64 {
 // Exception with PageFaultErrorCode
 macro_rules! exception_page_fault {
     ($handler:ident, $num:expr, $name:expr) => {
-        pub extern "x86-interrupt" fn $handler(_stack_frame: InterruptStackFrame, error_code: PageFaultErrorCode) {
+        pub extern "x86-interrupt" fn $handler(
+            _stack_frame: InterruptStackFrame,
+            error_code: PageFaultErrorCode,
+        ) {
             exception::handle_exception($num, $name, Some(error_code.bits()), _stack_frame);
             loop {}
         }
@@ -154,9 +157,21 @@ exception_no_error!(overflow_handler, 4, "Overflow");
 exception_no_error!(bound_range_exceeded_handler, 5, "Bound Range Exceeded");
 exception_no_error!(invalid_opcode_handler, 6, "Invalid Opcode");
 exception_no_error!(device_not_available_handler, 7, "Device Not Available");
-exception_no_error!(coprocessor_segment_overrun_handler, 9, "Coprocessor Segment Overrun");
-exception_no_error!(x87_floating_point_handler, 16, "x87 Floating-Point Exception");
-exception_no_error!(simd_floating_point_handler, 19, "SIMD Floating-Point Exception");
+exception_no_error!(
+    coprocessor_segment_overrun_handler,
+    9,
+    "Coprocessor Segment Overrun"
+);
+exception_no_error!(
+    x87_floating_point_handler,
+    16,
+    "x87 Floating-Point Exception"
+);
+exception_no_error!(
+    simd_floating_point_handler,
+    19,
+    "SIMD Floating-Point Exception"
+);
 
 // Machine check is a diverging handler (returns !)
 pub extern "x86-interrupt" fn machine_check_handler(_stack_frame: InterruptStackFrame) -> ! {
@@ -167,11 +182,18 @@ pub extern "x86-interrupt" fn machine_check_handler(_stack_frame: InterruptStack
 exception_with_error_u64!(invalid_tss_handler, 10, "Invalid TSS");
 exception_with_error_u64!(segment_not_present_handler, 11, "Segment Not Present");
 exception_with_error_u64!(stack_segment_fault_handler, 12, "Stack Segment Fault");
-exception_with_error_u64!(general_protection_fault_handler, 13, "General Protection Fault");
+exception_with_error_u64!(
+    general_protection_fault_handler,
+    13,
+    "General Protection Fault"
+);
 exception_with_error_u64!(alignment_check_handler, 17, "Alignment Check");
 
 // Double fault is a diverging handler (returns !)
-pub extern "x86-interrupt" fn double_fault_handler(_stack_frame: InterruptStackFrame, _error_code: u64) -> ! {
+pub extern "x86-interrupt" fn double_fault_handler(
+    _stack_frame: InterruptStackFrame,
+    _error_code: u64,
+) -> ! {
     exception::handle_exception(8, "Double Fault", Some(_error_code), _stack_frame);
 }
 
