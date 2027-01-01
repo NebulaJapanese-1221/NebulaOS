@@ -45,7 +45,7 @@ struct DmaRegion {
 impl DmaRegion {
     fn allocate(size: usize) -> Result<Self, &'static str> {
         let page_count = size.div_ceil(4096);
-        let mut pages = Vec::with_capacity(page_count);
+        let mut pages: Vec<DmaPage> = Vec::with_capacity(page_count);
         for _ in 0..page_count {
             let page = DmaPage::allocate()?;
             if let Some(previous) = pages.last() {
@@ -409,7 +409,9 @@ pub fn init() {
             );
             *DEVICE.lock() = Some(network);
         }
-        Err(error) => crate::serial_print!("virtio-net: initialization failed: {}\n", error),
+        Err(error) => {
+            crate::serial_print!("virtio-net: initialization failed: {}\n", error);
+        }
     }
 }
 
@@ -708,7 +710,7 @@ fn fetch_http_over_tcp(
     let initial_sequence = crate::rdtsc() as u32;
     let local_port = 49152 + (initial_sequence as u16 % 16384);
     let mut local_sequence = initial_sequence;
-    let mut remote_sequence = 0u32;
+    let mut remote_sequence: u32;
     let mut packet = [0u8; 1500];
     let mut frame = [0u8; PACKET_BUFFER_SIZE];
 
@@ -731,7 +733,7 @@ fn fetch_http_over_tcp(
             return Err("TCP connection timed out");
         }
         if let Some(length) = receive_packet(&mut frame)? {
-            if let Some((sequence, acknowledgement, flags, payload)) =
+            if let Some((sequence, acknowledgement, flags, _payload)) =
                 parse_tcp_packet(&frame[..length], destination, local_port, port)
             {
                 if flags & 0x12 == 0x12 && acknowledgement == local_sequence.wrapping_add(1) {

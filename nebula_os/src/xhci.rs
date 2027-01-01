@@ -12,6 +12,7 @@ const USBCMD_RESET: u32 = 1 << 1;
 const USBSTS_HALTED: u32 = 1;
 const USBSTS_CONTROLLER_NOT_READY: u32 = 1 << 11;
 const PORTSC_CONNECTED: u32 = 1;
+const PORTSC_CONNECT_CHANGE: u32 = 1 << 17;
 const PORTSC_RESET: u32 = 1 << 4;
 const PORTSC_RESET_CHANGE: u32 = 1 << 21;
 const TRB_CYCLE: u32 = 1;
@@ -21,6 +22,7 @@ const TRB_IMMEDIATE_DATA: u32 = 1 << 6;
 const TRB_TYPE_SHIFT: u32 = 10;
 const TRB_TYPE_LINK: u32 = 6;
 const TRB_TYPE_ENABLE_SLOT: u32 = 9;
+const TRB_TYPE_DISABLE_SLOT: u32 = 10;
 const TRB_TYPE_ADDRESS_DEVICE: u32 = 11;
 const TRB_TYPE_SETUP_STAGE: u32 = 2;
 const TRB_TYPE_DATA_STAGE: u32 = 3;
@@ -873,6 +875,96 @@ impl XhciController {
         while let Some(event) = self.pop_event() {
             self.process_transfer_event(event);
         }
+        self.poll_root_ports();
+    }
+
+    fn poll_root_ports(&mut self) {
+        for port_index in 0..self.max_ports {
+            let root_port = port_index + 1;
+            let port_offset = self.operational_offset + 0x400 + usize::from(port_index) * 0x10;
+            let port_status = read_u32(self.mmio_base, port_offset);
+            if port_status & PORTSC_CONNECT_CHANGE != 0 {
+                write_u32(self.mmio_base, port_offset, PORTSC_CONNECT_CHANGE);
+            } else {
+                continue;
+            }
+
+            let device_index = self
+                .devices
+                .iter()
+                .position(|device| device.root_port == root_port);
+            if port_status & PORTSC_CONNECTED != 0 && device_index.is_none() {
+                match self.enumerate_port(root_port) {
+                    Ok(device) => {
+                        crate::serial_print!(
+                            "USB: hot-plugged device on root port {} (slot {}, speed ID {})\n",
+                            device.root_port,
+                            device.slot_id,
+                            device.speed
+                        );
+                        self.devices.push(device);
+                        let device_index = self.devices.len() - 1;
+                        for endpoint_index in 0..self.devices[device_index].active_endpoints.len() {
+                            if self.devices[device_index].active_endpoints[endpoint_index].class
+                                == 3
+                            {
+                                if let Err(error) =
+                                    self.queue_interrupt_report(device_index, endpoint_index)
+                                {
+                                    crate::serial_print!(
+                                        "USB HID endpoint setup failed: {}\n",
+                                        error
+                                    );
+                                }
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        crate::serial_print!(
+                            "USB: hot-plug enumeration failed on root port {}: {}\n",
+                            root_port,
+                            error
+                        );
+                    }
+                }
+            } else if port_status & PORTSC_CONNECTED == 0 {
+                if let Some(device_index) = device_index {
+                    let slot_id = self.devices[device_index].slot_id;
+                    match self.disable_device_slot(slot_id) {
+                        Ok(()) => {
+                            unsafe {
+                                write_dma_u64(&self._dcbaa, usize::from(slot_id) * 8, 0);
+                            }
+                            self.devices.remove(device_index);
+                            crate::serial_print!(
+                                "USB: device disconnected from root port {}\n",
+                                root_port
+                            );
+                        }
+                        Err(error) => {
+                            crate::serial_print!(
+                                "USB: failed to disable disconnected slot {}: {}\n",
+                                slot_id,
+                                error
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn disable_device_slot(&mut self, slot_id: u8) -> Result<(), &'static str> {
+        let command = self.submit_command(
+            0,
+            0,
+            (TRB_TYPE_DISABLE_SLOT << TRB_TYPE_SHIFT) | (u32::from(slot_id) << 24),
+        )?;
+        let event = self.wait_for_event(TRB_TYPE_COMMAND_COMPLETION)?;
+        if event.completion_code != COMPLETION_SUCCESS || event.command_pointer != command {
+            return Err("xHCI Disable Slot command failed");
+        }
+        Ok(())
     }
 
     fn process_transfer_event(&mut self, event: XhciEvent) {

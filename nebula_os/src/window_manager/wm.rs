@@ -399,6 +399,7 @@ impl Desktop {
     fn render(
         &self,
         wm: &WindowManager,
+        browser_state: &crate::apps::browser::BrowserState,
         framebuffer: &mut Framebuffer,
         cursor: MouseSnapshot,
         menu_open: bool,
@@ -422,6 +423,26 @@ impl Desktop {
                     BUFFER_WIDTH,
                     BUFFER_HEIGHT,
                 );
+            }
+        }
+
+        if let Some(browser_index) = wm
+            .windows()
+            .iter()
+            .position(|window| window.name == "Browser" && window.is_open && !window.is_minimized)
+        {
+            let windows = wm.windows();
+            let browser = &windows[browser_index];
+            let covered = windows[browser_index + 1..].iter().any(|window| {
+                window.is_open
+                    && !window.is_minimized
+                    && browser.x_pos < window.x_pos + window.width
+                    && window.x_pos < browser.x_pos + browser.width
+                    && browser.y_pos < window.y_pos + window.height
+                    && window.y_pos < browser.y_pos + browser.height
+            });
+            if !covered {
+                browser_state.draw(framebuffer, browser);
             }
         }
 
@@ -521,6 +542,7 @@ pub fn gui(framebuffer: &mut Framebuffer) -> ! {
     redraw(
         &mut desktop,
         &wm,
+        &browser_state,
         framebuffer,
         previous_mouse,
         menu_open,
@@ -542,6 +564,7 @@ pub fn gui(framebuffer: &mut Framebuffer) -> ! {
                 &mut menu_open,
                 &mut preferences,
                 &mut file_manager_state,
+                &mut browser_state,
                 framebuffer.width(),
                 framebuffer.height(),
             );
@@ -586,6 +609,7 @@ pub fn gui(framebuffer: &mut Framebuffer) -> ! {
             redraw(
                 &mut desktop,
                 &wm,
+                &browser_state,
                 framebuffer,
                 current_mouse,
                 menu_open,
@@ -598,6 +622,7 @@ pub fn gui(framebuffer: &mut Framebuffer) -> ! {
 fn redraw(
     desktop: &mut Desktop,
     wm: &WindowManager,
+    browser_state: &crate::apps::browser::BrowserState,
     framebuffer: &mut Framebuffer,
     cursor: MouseSnapshot,
     menu_open: bool,
@@ -614,6 +639,7 @@ fn redraw(
     draw_taskbar(&mut desktop.back_buffer);
     desktop.render(
         wm,
+        browser_state,
         framebuffer,
         cursor,
         menu_open,
@@ -630,6 +656,7 @@ fn handle_mouse(
     menu_open: &mut bool,
     preferences: &mut DesktopPreferences,
     file_manager_state: &mut crate::apps::file_manager::FileManagerState,
+    browser_state: &mut crate::apps::browser::BrowserState,
     screen_width: usize,
     screen_height: usize,
 ) {
@@ -728,6 +755,8 @@ fn handle_mouse(
                     row - window.y_pos - 1,
                     column - window.x_pos,
                 );
+            } else if window.name == "Browser" && row > window.y_pos {
+                browser_state.handle_click(window, column, row);
             }
             let local_x = column - window.x_pos;
             let controls_width = window.width.min(6);

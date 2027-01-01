@@ -221,7 +221,9 @@ impl Block {
     pub fn read(addr: u32) -> Self {
         let mut buf = [0; 512];
         if let Some(ref block_device) = *BLOCK_DEVICE.lock() {
-            block_device.read(addr, &mut buf);
+            if let Err(error) = block_device.read(addr, &mut buf) {
+                crate::serial_println!("NebulaFS block read failed at {}: {}\n", addr, error);
+            }
         }
         Self { addr, buf }
     }
@@ -246,7 +248,9 @@ impl Block {
     // Write block buffer to device
     pub fn write(&self) {
         if let Some(ref block_device) = *BLOCK_DEVICE.lock() {
-            block_device.write(self.addr, &self.buf);
+            if let Err(error) = block_device.write(self.addr, &self.buf) {
+                crate::serial_println!("NebulaFS block write failed at {}: {}\n", self.addr, error);
+            }
         }
     }
 
@@ -693,25 +697,101 @@ impl Iterator for ReadDir {
     }
 }
 
-// Low-level block device wrapper over ATA bus/disk
+// Low-level block device wrapper over ATA or a bounded USB partition.
 pub struct BlockDevice {
-    bus: u8,
-    dsk: u8,
+    backend: BlockDeviceBackend,
+}
+
+#[derive(Clone, Copy)]
+enum BlockDeviceBackend {
+    Ata {
+        bus: u8,
+        drive: u8,
+    },
+    UsbPartition {
+        slot_id: u8,
+        first_lba: u32,
+        sector_count: u32,
+    },
 }
 
 impl BlockDevice {
     pub fn new(bus: u8, dsk: u8) -> Self {
-        Self { bus, dsk }
+        Self {
+            backend: BlockDeviceBackend::Ata { bus, drive: dsk },
+        }
     }
 
-    // Read a 512-byte sector into buf
-    pub fn read(&self, block: u32, mut buf: &mut [u8]) {
-        ata::read(self.bus, self.dsk, block, &mut buf);
+    fn usb_partition(slot_id: u8, first_lba: u32, sector_count: u32) -> Self {
+        Self {
+            backend: BlockDeviceBackend::UsbPartition {
+                slot_id,
+                first_lba,
+                sector_count,
+            },
+        }
     }
 
-    // Write a 512-byte sector from buf
-    pub fn write(&self, block: u32, buf: &[u8]) {
-        ata::write(self.bus, self.dsk, block, &buf);
+    pub fn read(&self, block: u32, buf: &mut [u8]) -> Result<(), &'static str> {
+        if buf.len() != 512 {
+            return Err("NebulaFS requires 512-byte sectors");
+        }
+        match self.backend {
+            BlockDeviceBackend::Ata { bus, drive } => {
+                ata::read(bus, drive, block, buf);
+                Ok(())
+            }
+            BlockDeviceBackend::UsbPartition {
+                slot_id,
+                first_lba,
+                sector_count,
+            } => {
+                let relative_lba = block
+                    .checked_sub(DISK_OFFSET)
+                    .ok_or("NebulaFS block precedes the partition filesystem area")?;
+                if relative_lba >= sector_count {
+                    return Err("NebulaFS block exceeds the USB partition");
+                }
+                let lba = first_lba
+                    .checked_add(relative_lba)
+                    .ok_or("USB partition sector address overflows")?;
+                let output: &mut [u8; 512] = buf
+                    .try_into()
+                    .map_err(|_| "NebulaFS requires 512-byte sectors")?;
+                crate::xhci::read_mass_storage_sector(slot_id, lba, output)
+            }
+        }
+    }
+
+    pub fn write(&self, block: u32, buf: &[u8]) -> Result<(), &'static str> {
+        if buf.len() != 512 {
+            return Err("NebulaFS requires 512-byte sectors");
+        }
+        match self.backend {
+            BlockDeviceBackend::Ata { bus, drive } => {
+                ata::write(bus, drive, block, buf);
+                Ok(())
+            }
+            BlockDeviceBackend::UsbPartition {
+                slot_id,
+                first_lba,
+                sector_count,
+            } => {
+                let relative_lba = block
+                    .checked_sub(DISK_OFFSET)
+                    .ok_or("NebulaFS block precedes the partition filesystem area")?;
+                if relative_lba >= sector_count {
+                    return Err("NebulaFS block exceeds the USB partition");
+                }
+                let lba = first_lba
+                    .checked_add(relative_lba)
+                    .ok_or("USB partition sector address overflows")?;
+                let sector: &[u8; 512] = buf
+                    .try_into()
+                    .map_err(|_| "NebulaFS requires 512-byte sectors")?;
+                crate::xhci::write_mass_storage_sector(slot_id, lba, sector)
+            }
+        }
     }
 }
 
@@ -726,13 +806,44 @@ pub fn mount(bus: u8, dsk: u8) {
     *BLOCK_DEVICE.lock() = Some(bd);
 }
 
+pub fn mount_usb_partition(
+    slot_id: u8,
+    first_lba: u32,
+    sector_count: u32,
+    device_sector_count: u32,
+    sector_size: u32,
+) -> Result<(), &'static str> {
+    if sector_size != 512 {
+        return Err("USB partition does not use 512-byte sectors");
+    }
+    if u64::from(first_lba) + u64::from(sector_count) > u64::from(device_sector_count) {
+        return Err("USB partition extends past the storage device");
+    }
+    let required_sectors = DATA_ADDR_OFFSET + MAX_BLOCKS - DISK_OFFSET;
+    if sector_count < required_sectors {
+        return Err("USB partition is too small for NebulaFS");
+    }
+
+    let block_device = BlockDevice::usb_partition(slot_id, first_lba, sector_count);
+    let mut superblock = [0; 512];
+    block_device.read(SUPERBLOCK_ADDR, &mut superblock)?;
+    if !superblock.starts_with(MAGIC.as_bytes()) {
+        return Err("USB partition does not contain NebulaFS");
+    }
+    *BLOCK_DEVICE.lock() = Some(block_device);
+    Ok(())
+}
+
 // Format a disk: write superblock, mount it, allocate root directory block
 pub fn format(bus: u8, dsk: u8) {
     // Write MAGIC string to superblock
     let mut buf = MAGIC.as_bytes().to_vec();
     buf.resize(512, 0);
     let block_device = BlockDevice::new(bus, dsk);
-    block_device.write(SUPERBLOCK_ADDR, &buf);
+    if let Err(error) = block_device.write(SUPERBLOCK_ADDR, &buf) {
+        crate::serial_println!("NebulaFS format failed: {}\n", error);
+        return;
+    }
 
     mount(bus, dsk);
 
@@ -741,16 +852,82 @@ pub fn format(bus: u8, dsk: u8) {
     BlockBitmap::alloc(root.addr());
 }
 
-// On OS init: probe each ATA device for the MAGIC superblock and auto-mount it
+// On OS init: probe ATA disks, then MBR partitions on USB mass-storage devices.
 pub fn init() {
     for bus in 0..2 {
         for dsk in 0..2 {
             let mut buf = [0u8; 512];
             ata::read(bus, dsk, SUPERBLOCK_ADDR, &mut buf);
-            if let Ok(header) = String::from_utf8(buf[0..8].to_vec()) {
-                if header == MAGIC {
-                    println!("NebulaFS Superblock found in ATA {}:{}\n", bus, dsk);
-                    mount(bus, dsk);
+            if buf.starts_with(MAGIC.as_bytes()) {
+                println!("NebulaFS Superblock found in ATA {}:{}\n", bus, dsk);
+                mount(bus, dsk);
+            }
+        }
+    }
+    if is_mounted() {
+        return;
+    }
+
+    for disk in crate::xhci::mass_storage_devices() {
+        if disk.block_size != 512 {
+            crate::serial_print!(
+                "NebulaFS: USB slot {} uses unsupported {}-byte sectors\n",
+                disk.slot_id,
+                disk.block_size
+            );
+            continue;
+        }
+        let mut mbr = [0; 512];
+        if let Err(error) = crate::xhci::read_mass_storage_sector(disk.slot_id, 0, &mut mbr) {
+            crate::serial_print!(
+                "NebulaFS: cannot read partition table on USB slot {}: {}\n",
+                disk.slot_id,
+                error
+            );
+            continue;
+        }
+        let partitions = match crate::partition::parse_mbr(&mbr) {
+            Ok(partitions) if !crate::partition::is_gpt_protective_mbr(&partitions) => partitions,
+            Ok(_) => {
+                crate::serial_print!(
+                    "NebulaFS: GPT partitions on USB slot {} are not supported yet\n",
+                    disk.slot_id
+                );
+                continue;
+            }
+            Err(error) => {
+                crate::serial_print!(
+                    "NebulaFS: invalid MBR on USB slot {}: {:?}\n",
+                    disk.slot_id,
+                    error
+                );
+                continue;
+            }
+        };
+        for partition in partitions {
+            match mount_usb_partition(
+                disk.slot_id,
+                partition.first_lba,
+                partition.sector_count,
+                disk.block_count,
+                disk.block_size,
+            ) {
+                Ok(()) => {
+                    crate::serial_print!(
+                        "NebulaFS mounted USB slot {} partition {}\n",
+                        disk.slot_id,
+                        partition.index + 1
+                    );
+                    return;
+                }
+                Err("USB partition does not contain NebulaFS") => {}
+                Err(error) => {
+                    crate::serial_print!(
+                        "NebulaFS: USB slot {} partition {} not mounted: {}\n",
+                        disk.slot_id,
+                        partition.index + 1,
+                        error
+                    );
                 }
             }
         }

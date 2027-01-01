@@ -78,6 +78,7 @@ pub extern "C" fn kernel_main(boot_info_ptr: u64) -> ! {
     xhci::init();
     network::init();
     ata::init();
+    nebula_fs::zfs::init();
     framebuffer.draw_boot_screen("Initializing keyboard and mouse", 55);
 
     keyboard::init();

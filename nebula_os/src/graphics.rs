@@ -363,6 +363,27 @@ impl Framebuffer {
         }
     }
 
+    pub fn draw_text(&mut self, x: usize, y: usize, text: &str, color: [u8; 3]) {
+        let mut cursor_x = x;
+        for character in text.bytes() {
+            if cursor_x.saturating_add(8) > self.width {
+                break;
+            }
+            let Some(glyph) = BASIC_FONTS.get(character as char) else {
+                cursor_x += 9;
+                continue;
+            };
+            for (row, bits) in glyph.iter().enumerate() {
+                for column in 0..8 {
+                    if bits & (1 << column) != 0 {
+                        self.put_pixel(cursor_x + column, y + row, color);
+                    }
+                }
+            }
+            cursor_x += 9;
+        }
+    }
+
     pub fn draw_cell(
         &mut self,
         column: usize,
