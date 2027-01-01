@@ -8,11 +8,13 @@ pub mod serial;
 pub mod vga;
 pub mod graphics;
 pub mod mouse;
+pub mod partition;
 pub mod interrupts;
 pub mod exception;
 pub mod gdt;
 pub mod memory;
 pub mod hardware;
+pub mod xhci;
 pub mod allocator;
 pub mod window_manager;
 pub mod apps;
@@ -72,6 +74,8 @@ pub extern "C" fn kernel_main(boot_info_ptr: u64) -> ! {
     framebuffer.draw_boot_screen("Discovering hardware", 28);
     hardware::init(boot_info_ptr)
         .unwrap_or_else(|error| panic!("Hardware discovery failed: {}", error));
+    xhci::init();
+    ata::init();
     framebuffer.draw_boot_screen("Initializing keyboard and mouse", 55);
 
     keyboard::init();

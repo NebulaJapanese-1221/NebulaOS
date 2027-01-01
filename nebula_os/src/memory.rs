@@ -9,10 +9,16 @@ use x86_64::structures::paging::{
 use x86_64::{PhysAddr, VirtAddr};
 
 const PAGE_SIZE: u64 = 4096;
-const MAX_PHYSICAL_ADDRESS: u64 = 1 << 32;
+const HUGE_PAGE_SIZE: u64 = 1 << 21;
+const GIGABYTE: u64 = 1 << 30;
+pub const MAX_PHYSICAL_ADDRESS: u64 = 1 << 36;
+const BOOT_IDENTITY_MAP_LIMIT: u64 = 1 << 32;
 const FRAME_COUNT: usize = (MAX_PHYSICAL_ADDRESS / PAGE_SIZE) as usize;
 const BITMAP_WORDS: usize = FRAME_COUNT.div_ceil(u64::BITS as usize);
-const PHYSICAL_MEMORY_OFFSET: u64 = 0;
+const PHYSICAL_MEMORY_OFFSET: u64 = 0xFFFF_8000_0000_0000;
+const DIRECT_MAP_PML4_INDEX: usize = 256;
+const DIRECT_MAP_PDPT_ENTRIES: usize = (MAX_PHYSICAL_ADDRESS / GIGABYTE) as usize;
+const HUGE_PAGES_PER_GIGABYTE: usize = (GIGABYTE / HUGE_PAGE_SIZE) as usize;
 pub const USER_CODE_BASE: u64 = 0x0000_4000_0000_0000;
 const USER_STACK_BASE: u64 = USER_CODE_BASE + 0x10_0000;
 const MAX_USER_CODE_SIZE: usize = 1 << 20;
@@ -78,11 +84,17 @@ impl FrameAllocator {
     }
 
     fn allocate(&mut self) -> Option<PhysFrame<Size4KiB>> {
+        self.allocate_below(MAX_PHYSICAL_ADDRESS)
+    }
+
+    fn allocate_below(&mut self, address_limit: u64) -> Option<PhysFrame<Size4KiB>> {
         if self.free_count == 0 {
             return None;
         }
 
-        let frame_index = take_free_frame(&mut self.free_bitmap, FRAME_COUNT, &mut self.next_word)?;
+        let frame_count = (address_limit.min(MAX_PHYSICAL_ADDRESS) / PAGE_SIZE) as usize;
+        let frame_index =
+            take_free_frame(&mut self.free_bitmap, frame_count, &mut self.next_word)?;
         self.free_count -= 1;
         let address = frame_index as u64 * PAGE_SIZE;
         Some(PhysFrame::containing_address(PhysAddr::new(address)))
@@ -203,6 +215,7 @@ pub fn init(boot_info_address: u64) -> Result<(), &'static str> {
         );
     }
 
+    let mut framebuffer_range = None;
     if let Some(framebuffer_tag) = boot_info.framebuffer_tag() {
         let framebuffer_tag =
             framebuffer_tag.map_err(|_| "GRUB provided an unknown framebuffer type")?;
@@ -213,7 +226,11 @@ pub fn init(boot_info_address: u64) -> Result<(), &'static str> {
             .address()
             .checked_add(framebuffer_size)
             .ok_or("framebuffer address overflows")?;
+        if framebuffer_end > MAX_PHYSICAL_ADDRESS {
+            return Err("framebuffer is outside the kernel's mapped physical address range");
+        }
         allocator.reserve(framebuffer_tag.address(), framebuffer_end);
+        framebuffer_range = Some((framebuffer_tag.address(), framebuffer_end));
     }
 
     allocator.recount();
@@ -221,8 +238,58 @@ pub fn init(boot_info_address: u64) -> Result<(), &'static str> {
         return Err("physical memory map contains no usable frames");
     }
 
+    install_physical_memory_map(&mut allocator)?;
+    crate::serial_print!(
+        "Physical memory: {} free frames ({} GiB direct-map limit)\n",
+        allocator.free_count,
+        MAX_PHYSICAL_ADDRESS / GIGABYTE
+    );
     *FRAME_ALLOCATOR.lock() = Some(allocator);
     MEMORY_INITIALIZED.store(true, Ordering::Release);
+    if let Some((start, end)) = framebuffer_range {
+        map_mmio_range(start, end)?;
+    }
+    Ok(())
+}
+
+fn install_physical_memory_map(allocator: &mut FrameAllocator) -> Result<(), &'static str> {
+    use x86_64::registers::control::Cr3;
+    use x86_64::structures::paging::PageTableFlags;
+
+    let pdpt_frame = allocator
+        .allocate_below(BOOT_IDENTITY_MAP_LIMIT)
+        .ok_or("not enough low memory for the physical memory map")?;
+    let pdpt_ptr = pdpt_frame.start_address().as_u64() as *mut PageTable;
+    let pdpt = unsafe { &mut *pdpt_ptr };
+    pdpt.zero();
+
+    let huge_page_flags =
+        PageTableFlags::PRESENT | PageTableFlags::WRITABLE | PageTableFlags::HUGE_PAGE;
+    let table_flags = PageTableFlags::PRESENT | PageTableFlags::WRITABLE;
+    for pdpt_index in 0..DIRECT_MAP_PDPT_ENTRIES {
+        let directory_frame = allocator
+            .allocate_below(BOOT_IDENTITY_MAP_LIMIT)
+            .ok_or("not enough low memory for the physical memory map")?;
+        let directory_ptr = directory_frame.start_address().as_u64() as *mut PageTable;
+        let directory = unsafe { &mut *directory_ptr };
+        directory.zero();
+
+        for page_index in 0..HUGE_PAGES_PER_GIGABYTE {
+            let physical_address = pdpt_index as u64 * GIGABYTE
+                + page_index as u64 * HUGE_PAGE_SIZE;
+            directory[page_index].set_addr(PhysAddr::new(physical_address), huge_page_flags);
+        }
+        pdpt[pdpt_index].set_frame(directory_frame, table_flags);
+    }
+
+    let (root_frame, _) = Cr3::read();
+    let root_ptr = root_frame.start_address().as_u64() as *mut PageTable;
+    let root = unsafe { &mut *root_ptr };
+    root[DIRECT_MAP_PML4_INDEX].set_frame(pdpt_frame, table_flags);
+
+    unsafe {
+        Cr3::write(root_frame, Cr3::read().1);
+    }
     Ok(())
 }
 
@@ -230,6 +297,96 @@ pub fn allocate_frame() -> Option<PhysFrame<Size4KiB>> {
     x86_64::instructions::interrupts::without_interrupts(|| {
         FRAME_ALLOCATOR.lock().as_mut()?.allocate()
     })
+}
+
+pub fn allocate_frame_below(address_limit: u64) -> Option<PhysFrame<Size4KiB>> {
+    x86_64::instructions::interrupts::without_interrupts(|| {
+        FRAME_ALLOCATOR
+            .lock()
+            .as_mut()?
+            .allocate_below(address_limit)
+    })
+}
+
+pub fn map_mmio(physical_address: u64) -> Result<(), &'static str> {
+    if physical_address >= MAX_PHYSICAL_ADDRESS {
+        return Err("MMIO address is outside the physical memory map");
+    }
+
+    x86_64::instructions::interrupts::without_interrupts(|| {
+        map_mmio_page(physical_address)?;
+        x86_64::instructions::tlb::flush_all();
+        Ok(())
+    })
+}
+
+pub fn map_mmio_range(start: u64, end: u64) -> Result<(), &'static str> {
+    if start >= end || end > MAX_PHYSICAL_ADDRESS {
+        return Err("MMIO range is outside the physical memory map");
+    }
+    x86_64::instructions::interrupts::without_interrupts(|| {
+        let mut address = align_down(start);
+        while address < end {
+            map_mmio_page(address)?;
+            address += PAGE_SIZE;
+        }
+        x86_64::instructions::tlb::flush_all();
+        Ok(())
+    })
+}
+
+fn map_mmio_page(physical_address: u64) -> Result<(), &'static str> {
+    let (root_frame, _) = x86_64::registers::control::Cr3::read();
+    let root = unsafe { &mut *phys_to_virt(root_frame.start_address()).as_mut_ptr::<PageTable>() };
+    let pdpt_frame = root[DIRECT_MAP_PML4_INDEX]
+        .frame()
+        .map_err(|_| "physical memory direct map is not initialized")?;
+    let pdpt = unsafe { &mut *phys_to_virt(pdpt_frame.start_address()).as_mut_ptr::<PageTable>() };
+    let pdpt_index = (physical_address / GIGABYTE) as usize;
+    let pd_frame = pdpt[pdpt_index]
+        .frame()
+        .map_err(|_| "physical memory direct-map directory is missing")?;
+    let pd = unsafe { &mut *phys_to_virt(pd_frame.start_address()).as_mut_ptr::<PageTable>() };
+    let pd_index = ((physical_address % GIGABYTE) / HUGE_PAGE_SIZE) as usize;
+
+    if pd[pd_index]
+        .flags()
+        .contains(PageTableFlags::HUGE_PAGE)
+    {
+        let page_table_frame = FRAME_ALLOCATOR
+            .lock()
+            .as_mut()
+            .ok_or("physical memory manager is not initialized")?
+            .allocate()
+            .ok_or("physical memory is exhausted while mapping MMIO")?;
+        let page_table = unsafe {
+            &mut *phys_to_virt(page_table_frame.start_address()).as_mut_ptr::<PageTable>()
+        };
+        page_table.zero();
+
+        let huge_base = pd[pd_index].addr().as_u64();
+        let normal_flags = PageTableFlags::PRESENT | PageTableFlags::WRITABLE;
+        for page_index in 0..512 {
+            let page_address = huge_base + page_index as u64 * PAGE_SIZE;
+            page_table[page_index].set_addr(PhysAddr::new(page_address), normal_flags);
+        }
+        pd[pd_index].set_frame(
+            page_table_frame,
+            PageTableFlags::PRESENT | PageTableFlags::WRITABLE,
+        );
+    }
+
+    let page_table_frame = pd[pd_index]
+        .frame()
+        .map_err(|_| "MMIO direct-map page table is missing")?;
+    let page_table =
+        unsafe { &mut *phys_to_virt(page_table_frame.start_address()).as_mut_ptr::<PageTable>() };
+    let page_index = ((physical_address % HUGE_PAGE_SIZE) / PAGE_SIZE) as usize;
+    let flags = page_table[page_index].flags()
+        | PageTableFlags::NO_CACHE
+        | PageTableFlags::WRITE_THROUGH;
+    page_table[page_index].set_flags(flags);
+    Ok(())
 }
 
 pub fn deallocate_frame(frame: PhysFrame<Size4KiB>) -> Result<(), &'static str> {
@@ -351,7 +508,7 @@ pub unsafe fn map_page(
 }
 
 pub fn phys_to_virt(addr: PhysAddr) -> VirtAddr {
-    VirtAddr::new(addr.as_u64() + PHYSICAL_MEMORY_OFFSET)
+    VirtAddr::new(PHYSICAL_MEMORY_OFFSET + addr.as_u64())
 }
 
 pub fn virt_to_phys(addr: VirtAddr) -> Option<PhysAddr> {
@@ -382,6 +539,10 @@ unsafe fn active_level_4_table(physical_memory_offset: VirtAddr) -> &'static mut
 
 fn align_up(address: u64) -> u64 {
     address.saturating_add(PAGE_SIZE - 1) / PAGE_SIZE * PAGE_SIZE
+}
+
+fn align_down(address: u64) -> u64 {
+    address / PAGE_SIZE * PAGE_SIZE
 }
 
 #[cfg(test)]
@@ -415,5 +576,18 @@ mod tests {
         assert_eq!(take_free_frame(&mut free, 3, &mut next_word), Some(1));
         assert_eq!(take_free_frame(&mut free, 3, &mut next_word), Some(2));
         assert_eq!(take_free_frame(&mut free, 3, &mut next_word), None);
+    }
+
+    #[test]
+    fn allocator_tracks_and_allocates_frames_above_four_gibibytes() {
+        let start = 1 << 32;
+        let mut allocator = FrameAllocator::empty();
+        allocator.mark_available(start, start + PAGE_SIZE);
+        allocator.recount();
+
+        assert!(allocator.allocate_below(BOOT_IDENTITY_MAP_LIMIT).is_none());
+        let frame = allocator.allocate().unwrap();
+        assert_eq!(frame.start_address().as_u64(), start);
+        assert_eq!(allocator.free_count, 0);
     }
 }

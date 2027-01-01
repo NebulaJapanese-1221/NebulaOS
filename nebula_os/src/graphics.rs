@@ -6,14 +6,13 @@ use multiboot2::{BootInformation, BootInformationHeader, FramebufferType};
 
 use crate::vga::Color;
 
-const MAX_PHYSICAL_ADDRESS: u64 = 1 << 32;
-
 #[derive(Clone, Copy)]
 pub enum AppIcon {
     Terminal,
     Files,
     Clock,
     Settings,
+    Partitions,
 }
 
 pub struct Framebuffer {
@@ -98,12 +97,14 @@ impl Framebuffer {
             .address()
             .checked_add(framebuffer_size as u64)
             .ok_or("Framebuffer address overflows")?;
-        if tag.address() >= MAX_PHYSICAL_ADDRESS || address_end > MAX_PHYSICAL_ADDRESS {
+        if tag.address() >= crate::memory::MAX_PHYSICAL_ADDRESS
+            || address_end > crate::memory::MAX_PHYSICAL_ADDRESS
+        {
             return Err("Framebuffer is outside the kernel's mapped physical address range");
         }
 
         Ok(Self {
-            address: tag.address() as *mut u8,
+            address: crate::memory::phys_to_virt(x86_64::PhysAddr::new(tag.address())).as_mut_ptr(),
             width,
             height,
             pitch,
@@ -330,6 +331,13 @@ impl Framebuffer {
                 self.fill_rect(x + 23, y + 23, 5, 5, gear);
                 self.fill_circle(x + 18, y + 18, 6, [78, 54, 129]);
                 self.fill_circle(x + 18, y + 18, 2, [245, 239, 255]);
+            }
+            AppIcon::Partitions => {
+                self.fill_rect(x, y, 36, 36, [33, 75, 96]);
+                self.fill_rect(x + 6, y + 7, 24, 22, [189, 217, 226]);
+                self.fill_rect(x + 9, y + 10, 18, 4, [43, 107, 133]);
+                self.fill_rect(x + 9, y + 17, 18, 3, [67, 144, 166]);
+                self.fill_rect(x + 9, y + 23, 18, 3, [96, 167, 178]);
             }
         }
     }

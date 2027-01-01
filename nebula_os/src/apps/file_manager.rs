@@ -1,4 +1,4 @@
-use crate::nebula_fs::zfs::{Dir, DirEntry};
+use crate::nebula_fs::vfs::{self, EntryKind};
 use crate::vga::{Color, ColorCode, ScreenChar};
 use crate::window_manager::wm::Window;
 use alloc::borrow::ToOwned;
@@ -49,7 +49,7 @@ impl FileManagerState {
         );
         horizontal_rule(window, 3);
 
-        if !crate::nebula_fs::zfs::is_mounted() {
+        if !vfs::is_mounted() {
             write_line(
                 window,
                 3,
@@ -69,19 +69,20 @@ impl FileManagerState {
             return;
         }
 
-        let Some(directory) = Dir::open(&self.path) else {
-            write_line(
-                window,
-                3,
-                5,
-                "This folder is unavailable.",
-                Color::LightRed,
-                Color::Black,
-            );
-            return;
+        let entries = match vfs::list(&self.path, "/") {
+            Ok(entries) => entries,
+            Err(_) => {
+                write_line(
+                    window,
+                    3,
+                    5,
+                    "This folder is unavailable.",
+                    Color::LightRed,
+                    Color::Black,
+                );
+                return;
+            }
         };
-
-        let entries: alloc::vec::Vec<DirEntry> = directory.read().collect();
         if entries.is_empty() {
             write_line(
                 window,
@@ -114,20 +115,20 @@ impl FileManagerState {
             };
             fill_row(window, row, background);
 
-            let marker = if entry.is_dir() { b'>' } else { b' ' };
+            let is_directory = entry.kind == EntryKind::Directory;
+            let marker = if is_directory { b'>' } else { b' ' };
             write_char(window, 2, row, marker, Color::LightCyan, background);
-            let name = entry.name();
-            write_line_limited(window, 4, row, &name, 28, color, background);
+            write_line_limited(window, 4, row, &entry.name, 28, color, background);
             write_line(
                 window,
                 34,
                 row,
-                if entry.is_dir() { "Folder" } else { "File" },
+                if is_directory { "Folder" } else { "File" },
                 color,
                 background,
             );
-            if entry.is_file() {
-                write_number(window, 45, row, entry.size(), color, background);
+            if entry.kind == EntryKind::File {
+                write_number(window, 45, row, entry.size as u32, color, background);
             } else {
                 write_line(window, 45, row, "--", color, background);
             }
@@ -154,28 +155,27 @@ impl FileManagerState {
         }
 
         let index = self.scroll + content_row - LIST_START;
-        let Some(directory) = Dir::open(&self.path) else {
+        let Ok(entries) = vfs::list(&self.path, "/") else {
             return;
         };
-        let Some(entry) = directory.read().nth(index) else {
+        let Some(entry) = entries.get(index) else {
             return;
         };
         self.selected = Some(index);
-        if entry.is_dir() {
-            self.enter(entry.name());
+        if entry.kind == EntryKind::Directory {
+            self.enter(entry.name.clone());
         }
         self.refresh(window);
     }
 
     pub fn handle_key(&mut self, window: &mut Window, key: u8) {
-        let Some(directory) = Dir::open(&self.path) else {
+        let Ok(entries) = vfs::list(&self.path, "/") else {
             if key == 0x1B {
                 self.go_up();
             }
             self.refresh(window);
             return;
         };
-        let entries: alloc::vec::Vec<DirEntry> = directory.read().collect();
 
         match key {
             b'k' | b'^' => {
@@ -201,8 +201,8 @@ impl FileManagerState {
             }
             b'\n' => {
                 if let Some(entry) = self.selected.and_then(|index| entries.get(index)) {
-                    if entry.is_dir() {
-                        self.enter(entry.name());
+                    if entry.kind == EntryKind::Directory {
+                        self.enter(entry.name.clone());
                     }
                 }
             }

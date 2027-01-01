@@ -291,14 +291,15 @@ impl WindowManager {
     }
 }
 
-const APP_ICONS: [AppIcon; 4] = [
+const APP_ICONS: [AppIcon; 5] = [
     AppIcon::Terminal,
     AppIcon::Files,
     AppIcon::Clock,
     AppIcon::Settings,
+    AppIcon::Partitions,
 ];
-const APP_LABELS: [&[u8]; 4] = [b"Terminal", b"Files", b"Clock", b"Settings"];
-const DESKTOP_ICON_COLUMNS: [usize; 4] = [1, 11, 21, 31];
+const APP_LABELS: [&[u8]; 5] = [b"Terminal", b"Files", b"Clock", b"Settings", b"Partitions"];
+const DESKTOP_ICON_COLUMNS: [usize; 5] = [1, 11, 21, 31, 41];
 
 fn draw_desktop_icons(buffer: &mut Buffer2D) {
     for (index, label) in APP_LABELS.iter().enumerate() {
@@ -311,7 +312,7 @@ fn draw_desktop_icons(buffer: &mut Buffer2D) {
 }
 
 fn draw_start_menu(buffer: &mut Buffer2D) {
-    const MENU_WIDTH: usize = 30;
+    const MENU_WIDTH: usize = 50;
     for row in 7..BUFFER_HEIGHT - 1 {
         for col in 0..MENU_WIDTH {
             buffer[row][col] = ScreenChar::new(b' ', ColorCode::new(Color::White, Color::DarkGray));
@@ -325,18 +326,20 @@ fn draw_start_menu(buffer: &mut Buffer2D) {
         buffer[8][2 + offset] =
             ScreenChar::new(character, ColorCode::new(Color::LightCyan, Color::DarkGray));
     }
-    for (offset, character) in b"F1 menu  1-4 launch".iter().copied().enumerate() {
+    for (offset, character) in b"F1 menu  1-5 launch".iter().copied().enumerate() {
         buffer[9][2 + offset] =
             ScreenChar::new(character, ColorCode::new(Color::LightGray, Color::DarkGray));
     }
 
     for (index, label) in APP_LABELS.iter().enumerate() {
-        let row = 10 + index * 3;
-        for col in 0..MENU_WIDTH {
-            buffer[row][col] = ScreenChar::new(b' ', ColorCode::new(Color::White, Color::Black));
+        let row = 10 + index / 2 * 3;
+        let column = index % 2 * 25;
+        for col in column..column + 25 {
+            buffer[row][col] =
+                ScreenChar::new(b' ', ColorCode::new(Color::White, Color::Black));
         }
         for (offset, character) in label.iter().enumerate() {
-            buffer[row + 1][6 + offset] =
+            buffer[row + 1][column + 4 + offset] =
                 ScreenChar::new(*character, ColorCode::new(Color::White, Color::Black));
         }
     }
@@ -452,8 +455,9 @@ impl Desktop {
         let cell_width = framebuffer.width() / BUFFER_WIDTH;
         let cell_height = framebuffer.height() / BUFFER_HEIGHT;
         for (index, icon) in APP_ICONS.iter().enumerate() {
-            let row = 10 + index * 3;
-            let x = cell_width + 2;
+            let row = 10 + index / 2 * 3;
+            let column = index % 2 * 25;
+            let x = column * cell_width + cell_width + 2;
             let y = row * cell_height + (3 * cell_height).saturating_sub(40) / 2;
             framebuffer.draw_app_icon(x, y, *icon);
         }
@@ -481,11 +485,13 @@ struct DragStart {
 pub fn gui(framebuffer: &mut Framebuffer) -> ! {
     let mut wm = WindowManager::new();
     let mut file_manager_state = crate::apps::file_manager::FileManagerState::new();
+    let mut partition_manager_state = crate::apps::partition_manager::PartitionManagerState::new();
     for mut window in [
         crate::apps::terminal::create_window(),
         file_manager_state.create_window(),
         crate::apps::clock::create_window(),
         crate::apps::settings::create_window(),
+        partition_manager_state.create_window(),
     ] {
         window.is_open = false;
         wm.add(window);
@@ -548,7 +554,7 @@ pub fn gui(framebuffer: &mut Framebuffer) -> ! {
                 menu_open = !menu_open;
                 continue;
             }
-            if menu_open && (b'1'..=b'4').contains(&ch) {
+            if menu_open && (b'1'..=b'5').contains(&ch) {
                 wm.launch((ch - b'1') as usize);
                 menu_open = false;
                 continue;
@@ -556,6 +562,8 @@ pub fn gui(framebuffer: &mut Framebuffer) -> ! {
             if let Some(focused) = wm.get_focused_mut() {
                 if focused.name == "File Manager" {
                     file_manager_state.handle_key(focused, ch);
+                } else if focused.name == "Partition Manager" {
+                    partition_manager_state.handle_key(focused, ch);
                 } else {
                     handle_input(focused, ch, &mut preferences);
                 }
@@ -629,10 +637,11 @@ fn handle_mouse(
         }
 
         if *menu_open {
-            if column < 30 && (7..BUFFER_HEIGHT - 1).contains(&row) {
-                let app_row = row.saturating_sub(10);
+            if column < 50 && (7..BUFFER_HEIGHT - 1).contains(&row) {
                 if row >= 10 {
-                    let index = app_row / 3;
+                    let app_row = (row - 10) / 3;
+                    let app_column = usize::from(column >= 25);
+                    let index = app_row * 2 + app_column;
                     if index < APP_ICONS.len() {
                         wm.launch(index);
                         *menu_open = false;

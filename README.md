@@ -1,16 +1,19 @@
-# NebulaOS *(v. 0.0.1)*
+# NebulaOS *(v. 0.0.2)*
 
 
 **NebulaOS** is an operating system written from scratch in Rust by NebulaJapanese-1221. It is capable of running on 64-bit x86 computers with GRUB and has been tested in QEMU as a virtual machine emulator.
 It is a fork of ParvaOS by Francesco Giannice
 
-The current interrupt routing remains on the legacy PIC while the APIC
-interfaces are brought online. x2APIC and physical memory above 4 GiB are not
-supported yet.
+## Minimal system requirements
 
-## Documentation
+- 64-bit x86 processor.
+- 512 MiB RAM (tested configuration; the actual minimum has not been measured).
+- GRUB 2 with Multiboot2 support.
+- RGB framebuffer in 24-bit or 32-bit mode; 800x600 or higher is recommended.
+- PS/2 keyboard for interactive input. A mouse and ATA disk are optional.
 
-Documentation is available in [doc](doc/Commands.md)/ folder
+NebulaOS supports up to 64 GiB of physical memory. USB controller initialization
+is present, but USB devices are not yet usable for keyboard, mouse, or storage.
 
 ## How to run NebulaOS?
 
@@ -78,7 +81,7 @@ GRUB selects the available framebuffer mode automatically; NebulaOS currently su
 
 ## Version
 
-The current latest version of NebulaOS is **0.0.1**
+The current latest version of NebulaOS is **0.0.2**
 
 ## Acknowledgments:
 * A special thanks to Phil-Opp's [blog](https://os.phil-opp.com/) 

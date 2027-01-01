@@ -15,7 +15,9 @@ const PIC1_DATA: u16 = 0x21;
 const PIC2_DATA: u16 = 0xA1;
 
 pub fn send_eoi(irq: u8) {
-    crate::hardware::InterruptController::end_of_interrupt(&crate::hardware::LegacyPic, irq);
+    if !crate::hardware::send_apic_eoi() {
+        crate::hardware::InterruptController::end_of_interrupt(&crate::hardware::LegacyPic, irq);
+    }
 }
 
 pub(crate) fn send_pic_eoi(irq: u8) {
@@ -241,6 +243,13 @@ pub fn init() {
     IDT.load();
 }
 
+pub(crate) fn disable_pic() {
+    unsafe {
+        Port::<u8>::new(PIC1_DATA).write(u8::MAX);
+        Port::<u8>::new(PIC2_DATA).write(u8::MAX);
+    }
+}
+
 fn remap_pic() {
     let mut pic1_command: Port<u8> = Port::new(0x20);
     let mut pic1_data: Port<u8> = Port::new(0x21);
@@ -279,6 +288,12 @@ pub fn set_irq_handler(irq: u8, handler: fn()) {
         let mut handlers = IRQ_HANDLERS.lock();
         handlers[irq as usize] = handler;
 
+        if crate::hardware::apic_enabled() {
+            if !crate::hardware::set_apic_irq_mask(irq, false) {
+                crate::serial_print!("no IO APIC route is configured for IRQ {}\n", irq);
+            }
+            return;
+        }
         if irq >= 8 {
             clear_irq_mask(2);
         }
@@ -287,6 +302,12 @@ pub fn set_irq_handler(irq: u8, handler: fn()) {
 }
 
 pub fn set_irq_mask(irq: u8) {
+    if crate::hardware::apic_enabled() {
+        if !crate::hardware::set_apic_irq_mask(irq, true) {
+            crate::serial_print!("no IO APIC route is configured for IRQ {}\n", irq);
+        }
+        return;
+    }
     let mut port: Port<u8> = Port::new(if irq < 8 { PIC1_DATA } else { PIC2_DATA });
     unsafe {
         let value = port.read() | (1 << (if irq < 8 { irq } else { irq - 8 }));
@@ -295,6 +316,12 @@ pub fn set_irq_mask(irq: u8) {
 }
 
 pub fn clear_irq_mask(irq: u8) {
+    if crate::hardware::apic_enabled() {
+        if !crate::hardware::set_apic_irq_mask(irq, false) {
+            crate::serial_print!("no IO APIC route is configured for IRQ {}\n", irq);
+        }
+        return;
+    }
     let mut port: Port<u8> = Port::new(if irq < 8 { PIC1_DATA } else { PIC2_DATA });
     unsafe {
         let value = port.read() & !(1 << if irq < 8 { irq } else { irq - 8 });
