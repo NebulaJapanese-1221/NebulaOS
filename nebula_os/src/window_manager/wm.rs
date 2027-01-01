@@ -1,13 +1,13 @@
-use alloc::{string::String, vec::Vec};
 use crate::apps::settings::{self, SettingAction, SettingsCategory};
 use crate::graphics::{AppIcon, Framebuffer};
 use crate::mouse::{self, MouseSnapshot};
-use x86_64::instructions::hlt;
 use crate::{
-    vga::{Color, ColorCode, ScreenChar, BUFFER_HEIGHT, BUFFER_WIDTH}, 
-    interrupts::INPUT_QUEUE, 
-    nebula_fs::zfs::{Dir, File}
+    interrupts::INPUT_QUEUE,
+    nebula_fs::zfs::{Dir, File},
+    vga::{Color, ColorCode, ScreenChar, BUFFER_HEIGHT, BUFFER_WIDTH},
 };
+use alloc::{string::String, vec::Vec};
+use x86_64::instructions::hlt;
 
 const DESKTOP_BG: Color = Color::LightBlue;
 
@@ -28,11 +28,11 @@ pub struct Window {
     pub cursor_pos: usize,
     pub needs_redraw: bool,
     pub move_mode: bool,
-    pub is_fullscreen: bool,       
-    pub original_x: usize,         
-    pub original_y: usize,         
-    pub original_width: usize,     
-    pub original_height: usize,    
+    pub is_fullscreen: bool,
+    pub original_x: usize,
+    pub original_y: usize,
+    pub original_width: usize,
+    pub original_height: usize,
     pub needs_desktop_redraw: bool,
 }
 
@@ -46,7 +46,7 @@ impl Window {
             alloc::vec![ScreenChar::new(b' ', ColorCode::new(Color::White, Color::Black)); width];
             height - 1
         ];
-        
+
         // Add initial prompt
         let prompt = b"> ";
         for (i, &ch) in prompt.iter().enumerate() {
@@ -65,7 +65,7 @@ impl Window {
             input_buffer: String::new(),
             command_history: Vec::new(),
             current_line: 0,
-            cursor_pos: 2,  // Start after "> "
+            cursor_pos: 2, // Start after "> "
             needs_redraw: true,
             move_mode: false,
             is_fullscreen: false,
@@ -77,12 +77,19 @@ impl Window {
         }
     }
 
-    pub fn draw(&self, buffer: &mut Buffer2D) {
+    pub fn draw(&self, buffer: &mut Buffer2D, focused: bool) {
         if !self.is_open || self.is_minimized {
             return;
         }
 
-        let header_color = ColorCode::new(Color::White, Color::Blue);
+        let header_color = ColorCode::new(
+            Color::White,
+            if focused {
+                Color::Blue
+            } else {
+                Color::DarkGray
+            },
+        );
         let header_row = self.y_pos;
         for col in 0..self.width {
             buffer[header_row][self.x_pos + col] = ScreenChar::new(b' ', header_color);
@@ -97,25 +104,15 @@ impl Window {
             }
         }
 
-        let controls = [
-            (b'-', Color::Yellow),
-            (b'+', Color::Green),
-            (b'x', Color::LightRed),
-        ];
-        for (offset, (character, background)) in controls.iter().enumerate() {
-            let col = self.x_pos + self.width - controls.len() + offset;
-            buffer[header_row][col] = ScreenChar::new(
-                *character,
-                ColorCode::new(Color::White, *background),
-            );
+        for offset in 0..3 {
+            let col = self.x_pos + self.width - 3 + offset;
+            buffer[header_row][col] = ScreenChar::new(b' ', header_color);
         }
 
         for row in self.y_pos + 1..(self.y_pos + self.height).min(BUFFER_HEIGHT - 1) {
             for col in self.x_pos..self.x_pos + self.width {
-                buffer[row][col] = ScreenChar::new(
-                    b' ',
-                    ColorCode::new(Color::White, Color::Black),
-                );
+                buffer[row][col] =
+                    ScreenChar::new(b' ', ColorCode::new(Color::White, Color::Black));
             }
         }
 
@@ -141,11 +138,10 @@ impl Window {
             && self.cursor_pos < self.width
             && self.current_line < self.contents.len()
             && self.name != "Settings"
+            && self.name != "File Manager"
         {
-            buffer[cursor_row][cursor_col] = ScreenChar::new(
-                b'_',
-                ColorCode::new(Color::White, Color::Black)
-            );
+            buffer[cursor_row][cursor_col] =
+                ScreenChar::new(b'_', ColorCode::new(Color::White, Color::Black));
         }
     }
 
@@ -153,7 +149,7 @@ impl Window {
         let new_x = (self.x_pos as isize + dx)
             .max(0)
             .min((BUFFER_WIDTH - self.width) as isize) as usize;
-            
+
         let new_y = (self.y_pos as isize + dy)
             .max(0)
             .min((BUFFER_HEIGHT - self.height - 1) as isize) as usize;
@@ -195,7 +191,10 @@ impl Window {
             resized[new_row][..length].copy_from_slice(&old_row[..length]);
         }
         self.contents = resized;
-        self.current_line = self.current_line.saturating_sub(start).min(content_height - 1);
+        self.current_line = self
+            .current_line
+            .saturating_sub(start)
+            .min(content_height - 1);
         self.cursor_pos = self.cursor_pos.min(self.width - 1);
         self.needs_redraw = true;
     }
@@ -208,7 +207,10 @@ pub struct WindowManager {
 
 impl WindowManager {
     pub fn new() -> Self {
-        WindowManager { windows: Vec::new(), focus_idx: 0 }
+        WindowManager {
+            windows: Vec::new(),
+            focus_idx: 0,
+        }
     }
 
     pub fn add(&mut self, w: Window) -> usize {
@@ -299,10 +301,8 @@ fn draw_desktop_icons(buffer: &mut Buffer2D) {
     for (index, label) in APP_LABELS.iter().enumerate() {
         let start = DESKTOP_ICON_COLUMNS[index];
         for (offset, character) in label.iter().enumerate() {
-            buffer[4][start + offset] = ScreenChar::new(
-                *character,
-                ColorCode::new(Color::White, DESKTOP_BG),
-            );
+            buffer[4][start + offset] =
+                ScreenChar::new(*character, ColorCode::new(Color::White, DESKTOP_BG));
         }
     }
 }
@@ -311,10 +311,7 @@ fn draw_start_menu(buffer: &mut Buffer2D) {
     const MENU_WIDTH: usize = 30;
     for row in 7..BUFFER_HEIGHT - 1 {
         for col in 0..MENU_WIDTH {
-            buffer[row][col] = ScreenChar::new(
-                b' ',
-                ColorCode::new(Color::White, Color::DarkGray),
-            );
+            buffer[row][col] = ScreenChar::new(b' ', ColorCode::new(Color::White, Color::DarkGray));
         }
     }
     for character in b"NebulaOS".iter().copied().enumerate() {
@@ -333,10 +330,7 @@ fn draw_start_menu(buffer: &mut Buffer2D) {
     for (index, label) in APP_LABELS.iter().enumerate() {
         let row = 10 + index * 3;
         for col in 0..MENU_WIDTH {
-            buffer[row][col] = ScreenChar::new(
-                b' ',
-                ColorCode::new(Color::White, Color::Black),
-            );
+            buffer[row][col] = ScreenChar::new(b' ', ColorCode::new(Color::White, Color::Black));
         }
         for (offset, character) in label.iter().enumerate() {
             buffer[row + 1][6 + offset] =
@@ -359,10 +353,8 @@ fn draw_taskbar(buffer: &mut Buffer2D) {
     }
     for (offset, character) in b"NEBULA OS".iter().enumerate() {
         let col = BUFFER_WIDTH - 11 + offset;
-        buffer[y][col] = ScreenChar::new(
-            *character,
-            ColorCode::new(Color::LightCyan, Color::Black),
-        );
+        buffer[y][col] =
+            ScreenChar::new(*character, ColorCode::new(Color::LightCyan, Color::Black));
     }
 }
 
@@ -372,13 +364,10 @@ pub struct Desktop {
 
 impl Desktop {
     pub fn new() -> Self {
-        let back_buffer = [[
-            ScreenChar {
-                ascii_character: b' ',
-                color_code: ColorCode::new(Color::White, DESKTOP_BG),
-            };
-            BUFFER_WIDTH
-        ]; BUFFER_HEIGHT];
+        let back_buffer = [[ScreenChar {
+            ascii_character: b' ',
+            color_code: ColorCode::new(Color::White, DESKTOP_BG),
+        }; BUFFER_WIDTH]; BUFFER_HEIGHT];
 
         Self { back_buffer }
     }
@@ -396,6 +385,7 @@ impl Desktop {
 
     fn render(
         &self,
+        wm: &WindowManager,
         framebuffer: &mut Framebuffer,
         cursor: MouseSnapshot,
         menu_open: bool,
@@ -416,6 +406,20 @@ impl Desktop {
                     Color::from_index(cell.color_code.foreground_index()),
                     Color::from_index(background),
                     background == DESKTOP_BG as u8,
+                    BUFFER_WIDTH,
+                    BUFFER_HEIGHT,
+                );
+            }
+        }
+
+        for (index, window) in wm.windows().iter().enumerate() {
+            if window.is_open && !window.is_minimized {
+                framebuffer.draw_window_chrome(
+                    window.x_pos,
+                    window.y_pos,
+                    window.width,
+                    window.height,
+                    index == wm.focus_index(),
                     BUFFER_WIDTH,
                     BUFFER_HEIGHT,
                 );
@@ -473,9 +477,10 @@ struct DragStart {
 
 pub fn gui(framebuffer: &mut Framebuffer) -> ! {
     let mut wm = WindowManager::new();
+    let mut file_manager_state = crate::apps::file_manager::FileManagerState::new();
     for mut window in [
         crate::apps::terminal::create_window(),
-        crate::apps::file_manager::create_window(),
+        file_manager_state.create_window(),
         crate::apps::clock::create_window(),
         crate::apps::settings::create_window(),
     ] {
@@ -517,6 +522,7 @@ pub fn gui(framebuffer: &mut Framebuffer) -> ! {
                 &mut dragging,
                 &mut menu_open,
                 &mut preferences,
+                &mut file_manager_state,
                 framebuffer.width(),
                 framebuffer.height(),
             );
@@ -545,7 +551,11 @@ pub fn gui(framebuffer: &mut Framebuffer) -> ! {
                 continue;
             }
             if let Some(focused) = wm.get_focused_mut() {
-                handle_input(focused, ch, &mut preferences);
+                if focused.name == "File Manager" {
+                    file_manager_state.handle_key(focused, ch);
+                } else {
+                    handle_input(focused, ch, &mut preferences);
+                }
             }
         }
 
@@ -572,14 +582,15 @@ fn redraw(
 ) {
     desktop.initialize_background();
     draw_desktop_icons(&mut desktop.back_buffer);
-    for window in wm.windows() {
-        window.draw(&mut desktop.back_buffer);
+    for (index, window) in wm.windows().iter().enumerate() {
+        window.draw(&mut desktop.back_buffer, index == wm.focus_index());
     }
     if menu_open {
         draw_start_menu(&mut desktop.back_buffer);
     }
     draw_taskbar(&mut desktop.back_buffer);
     desktop.render(
+        wm,
         framebuffer,
         cursor,
         menu_open,
@@ -595,6 +606,7 @@ fn handle_mouse(
     dragging: &mut Option<DragStart>,
     menu_open: &mut bool,
     preferences: &mut DesktopPreferences,
+    file_manager_state: &mut crate::apps::file_manager::FileManagerState,
     screen_width: usize,
     screen_height: usize,
 ) {
@@ -628,19 +640,24 @@ fn handle_mouse(
             *menu_open = false;
         }
 
-        let hit = wm.windows().iter().enumerate().rev().find_map(|(index, window)| {
-            if window.is_open
-                && !window.is_minimized
-                && column >= window.x_pos
-                && column < window.x_pos + window.width
-                && row >= window.y_pos
-                && row < window.y_pos + window.height
-            {
-                Some(index)
-            } else {
-                None
-            }
-        });
+        let hit = wm
+            .windows()
+            .iter()
+            .enumerate()
+            .rev()
+            .find_map(|(index, window)| {
+                if window.is_open
+                    && !window.is_minimized
+                    && column >= window.x_pos
+                    && column < window.x_pos + window.width
+                    && row >= window.y_pos
+                    && row < window.y_pos + window.height
+                {
+                    Some(index)
+                } else {
+                    None
+                }
+            });
         if let Some(index) = hit {
             wm.raise(index);
             let index = wm.focus_index();
@@ -681,6 +698,12 @@ fn handle_mouse(
                     preferences.settings_category,
                     preferences.settings_scroll,
                 );
+            } else if window.name == "File Manager" && row > window.y_pos {
+                file_manager_state.handle_click(
+                    window,
+                    row - window.y_pos - 1,
+                    column - window.x_pos,
+                );
             }
             let local_x = column - window.x_pos;
             if row == window.y_pos && local_x >= window.width - 3 {
@@ -702,9 +725,10 @@ fn handle_mouse(
                 });
             }
         } else if (1..5).contains(&row) {
-            if let Some(index) = DESKTOP_ICON_COLUMNS.iter().position(|start| {
-                column >= *start && column < *start + 8
-            }) {
+            if let Some(index) = DESKTOP_ICON_COLUMNS
+                .iter()
+                .position(|start| column >= *start && column < *start + 8)
+            {
                 wm.launch(index);
             }
         }
@@ -716,8 +740,7 @@ fn handle_mouse(
                 .position(|window| window.name == "Settings" && window.is_open);
             if let Some(index) = settings_index {
                 if let Some(window) = wm.window_mut(index) {
-                    let row = (current.y * BUFFER_HEIGHT / screen_height)
-                        .min(BUFFER_HEIGHT - 1);
+                    let row = (current.y * BUFFER_HEIGHT / screen_height).min(BUFFER_HEIGHT - 1);
                     let content_row = row.saturating_sub(window.y_pos + 1);
                     preferences.settings_scroll = settings::scroll_from_track_row(
                         window,
@@ -741,7 +764,10 @@ fn handle_mouse(
             if let Some(window) = wm.window_mut(start.window_index) {
                 let target_x = start.window_x as isize + dx;
                 let target_y = start.window_y as isize + dy;
-                window.move_window(target_x - window.x_pos as isize, target_y - window.y_pos as isize);
+                window.move_window(
+                    target_x - window.x_pos as isize,
+                    target_y - window.y_pos as isize,
+                );
             }
         }
     } else {
@@ -774,8 +800,7 @@ fn handle_input(window: &mut Window, ch: u8, preferences: &mut DesktopPreference
                     settings::next_category(preferences.settings_category, 1);
                 preferences.settings_scroll = 0;
             }
-            b'^' => preferences.settings_scroll =
-                preferences.settings_scroll.saturating_sub(1),
+            b'^' => preferences.settings_scroll = preferences.settings_scroll.saturating_sub(1),
             b'v' => {
                 preferences.settings_scroll = preferences
                     .settings_scroll
@@ -798,16 +823,17 @@ fn handle_input(window: &mut Window, ch: u8, preferences: &mut DesktopPreference
 
     if window.move_mode {
         match ch {
-            0x1B => { // Escape key
+            0x1B => {
+                // Escape key
                 window.move_mode = false;
                 return;
-            },
+            }
             b'w' => window.move_window(0, -1),
             b's' => window.move_window(0, 1),
             b'a' => window.move_window(-1, 0),
             b'd' => window.move_window(1, 0),
             b' ' => window.toggle_fullscreen(),
-            _ => {},
+            _ => {}
         }
         return;
     }
@@ -904,13 +930,14 @@ fn handle_input(window: &mut Window, ch: u8, preferences: &mut DesktopPreference
                     alloc::vec![ScreenChar::new(b' ', ColorCode::new(Color::White, Color::Black)); window.width];
                     window.height - 1
                 ];
-                
+
                 // Add initial prompt
                 let prompt = b"> ";
                 for (i, &ch) in prompt.iter().enumerate() {
-                    window.contents[0][i] = ScreenChar::new(ch, ColorCode::new(Color::White, Color::Black));
+                    window.contents[0][i] =
+                        ScreenChar::new(ch, ColorCode::new(Color::White, Color::Black));
                 }
-                
+
                 window.current_line = 0;
                 window.cursor_pos = 2;
                 window.input_buffer.clear();
@@ -976,24 +1003,26 @@ fn handle_input(window: &mut Window, ch: u8, preferences: &mut DesktopPreference
             add_new_line(window);
             window.input_buffer.clear();
             window.cursor_pos = 2;
-        },
-        0x08 => { // Backspace
+        }
+        0x08 => {
+            // Backspace
             if window.cursor_pos > 2 && !window.input_buffer.is_empty() {
                 window.input_buffer.pop();
                 window.cursor_pos -= 1;
-                window.contents[window.current_line][window.cursor_pos] = 
+                window.contents[window.current_line][window.cursor_pos] =
                     ScreenChar::new(b' ', ColorCode::new(Color::White, Color::Black));
             }
-        },
-        0x09 => { // Tab key
+        }
+        0x09 => {
+            // Tab key
             window.move_mode = true;
             return;
-        },
+        }
         _ => {
             // Allow space (0x20) and all printable ASCII characters
             if window.cursor_pos < window.width && (ch == b' ' || ch.is_ascii_graphic()) {
                 window.input_buffer.push(ch as char);
-                window.contents[window.current_line][window.cursor_pos] = 
+                window.contents[window.current_line][window.cursor_pos] =
                     ScreenChar::new(ch, ColorCode::new(Color::White, Color::Black));
                 window.cursor_pos += 1;
             }
@@ -1012,21 +1041,21 @@ fn add_new_line(window: &mut Window) {
         window.contents.push(alloc::vec![ScreenChar::new(b' ', ColorCode::new(Color::White, Color::Black)); window.width]);
         window.current_line = window.height - 2;
     }
-    
+
     // Add new prompt
     let prompt = b"> ";
     for (i, &ch) in prompt.iter().enumerate() {
-        window.contents[window.current_line][i] = 
+        window.contents[window.current_line][i] =
             ScreenChar::new(ch, ColorCode::new(Color::White, Color::Black));
     }
 }
 
 fn add_output_line(window: &mut Window, text: &str) {
     window.needs_redraw = true;
-    
+
     let bytes = text.as_bytes();
     let max_len = window.width.min(bytes.len());
-    
+
     window.current_line += 1;
     if window.current_line >= window.height - 1 {
         // Scroll up both contents and maintain current_line position
@@ -1037,7 +1066,7 @@ fn add_output_line(window: &mut Window, text: &str) {
 
     // Add output without prompt
     for (i, &ch) in bytes.iter().take(max_len).enumerate() {
-        window.contents[window.current_line][i] = 
+        window.contents[window.current_line][i] =
             ScreenChar::new(ch, ColorCode::new(Color::White, Color::Black));
     }
 }

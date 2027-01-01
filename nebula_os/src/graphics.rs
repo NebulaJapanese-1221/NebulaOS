@@ -1,7 +1,7 @@
 use core::ptr;
 
 use alloc::vec;
-use font8x8::{BASIC_FONTS, UnicodeFonts};
+use font8x8::{UnicodeFonts, BASIC_FONTS};
 use multiboot2::{BootInformation, BootInformationHeader, FramebufferType};
 
 use crate::vga::Color;
@@ -173,10 +173,30 @@ impl Framebuffer {
         }
 
         const STARS: [(u16, u16); 24] = [
-            (42, 70), (115, 218), (182, 91), (231, 360), (298, 144), (346, 65),
-            (391, 272), (448, 118), (487, 405), (534, 187), (577, 66), (614, 324),
-            (655, 208), (701, 84), (742, 385), (789, 164), (824, 62), (861, 282),
-            (903, 112), (947, 352), (121, 473), (313, 521), (718, 536), (927, 487),
+            (42, 70),
+            (115, 218),
+            (182, 91),
+            (231, 360),
+            (298, 144),
+            (346, 65),
+            (391, 272),
+            (448, 118),
+            (487, 405),
+            (534, 187),
+            (577, 66),
+            (614, 324),
+            (655, 208),
+            (701, 84),
+            (742, 385),
+            (789, 164),
+            (824, 62),
+            (861, 282),
+            (903, 112),
+            (947, 352),
+            (121, 473),
+            (313, 521),
+            (718, 536),
+            (927, 487),
         ];
         for (index, (star_x, star_y)) in STARS.iter().enumerate() {
             let x = usize::from(*star_x) * self.width / 1000;
@@ -209,7 +229,13 @@ impl Framebuffer {
             panel_height.saturating_sub(4),
             [7, 13, 31],
         );
-        self.fill_rect(panel_x + 2, panel_y + 2, panel_width.saturating_sub(4), 4, [93, 143, 235]);
+        self.fill_rect(
+            panel_x + 2,
+            panel_y + 2,
+            panel_width.saturating_sub(4),
+            4,
+            [93, 143, 235],
+        );
 
         let logo_x = panel_x + 66;
         let logo_y = panel_y + panel_height / 2;
@@ -253,7 +279,13 @@ impl Framebuffer {
         let bar_y = panel_y + panel_height.saturating_sub(48);
         let bar_width = panel_width.saturating_sub(64);
         self.fill_rect(bar_x, bar_y, bar_width, 12, [29, 43, 73]);
-        self.fill_rect(bar_x, bar_y, bar_width * usize::from(progress.min(100)) / 100, 12, [92, 187, 230]);
+        self.fill_rect(
+            bar_x,
+            bar_y,
+            bar_width * usize::from(progress.min(100)) / 100,
+            12,
+            [92, 187, 230],
+        );
         self.fill_rect(bar_x, bar_y, bar_width, 1, [104, 130, 181]);
         self.fill_rect(bar_x, bar_y + 11, bar_width, 1, [104, 130, 181]);
         self.present();
@@ -333,13 +365,7 @@ impl Framebuffer {
         let cell_height = y1 - y0;
 
         if !transparent_background {
-            self.fill_rect(
-                x0,
-                y0,
-                cell_width,
-                cell_height,
-                color_rgb(background),
-            );
+            self.fill_rect(x0, y0, cell_width, cell_height, color_rgb(background));
         }
 
         let character = if character.is_ascii_graphic() || character == b' ' {
@@ -395,6 +421,94 @@ impl Framebuffer {
                     _ => continue,
                 };
                 self.put_pixel(x + column, y + row, color);
+            }
+        }
+    }
+
+    pub fn draw_window_chrome(
+        &mut self,
+        column: usize,
+        row: usize,
+        columns: usize,
+        rows: usize,
+        focused: bool,
+        grid_columns: usize,
+        grid_rows: usize,
+    ) {
+        if columns == 0 || rows == 0 || grid_columns == 0 || grid_rows == 0 {
+            return;
+        }
+        let left = column * self.width / grid_columns;
+        let top = row * self.height / grid_rows;
+        let right = (column + columns) * self.width / grid_columns;
+        let bottom = (row + rows) * self.height / grid_rows;
+        let width = right.saturating_sub(left);
+        let height = bottom.saturating_sub(top);
+        if width < 8 || height < 8 {
+            return;
+        }
+
+        self.fill_rect(left + 4, top + 4, width, height, [2, 5, 16]);
+        let border = if focused {
+            [105, 160, 255]
+        } else {
+            [65, 82, 119]
+        };
+        let title = if focused { [35, 61, 112] } else { [37, 44, 62] };
+        self.fill_rect(left, top, width, 2, border);
+        self.fill_rect(left, top + 2, 2, height.saturating_sub(4), border);
+        self.fill_rect(
+            left + width - 2,
+            top + 2,
+            2,
+            height.saturating_sub(4),
+            border,
+        );
+        self.fill_rect(left, top + height - 2, width, 2, border);
+        self.fill_rect(left + 2, top + 2, width.saturating_sub(4), 2, title);
+
+        let cell_width = self.width / grid_columns;
+        let cell_height = self.height / grid_rows;
+        let radius = (cell_width.min(cell_height) / 4).clamp(2, 5);
+        for (index, color) in [[242, 184, 75], [87, 205, 142], [244, 100, 112]]
+            .iter()
+            .enumerate()
+        {
+            let center_x = left + (columns - 3 + index) * cell_width + cell_width / 2;
+            let center_y = top + cell_height / 2;
+            self.fill_circle(center_x, center_y, radius, *color);
+            let mark = [24, 30, 45];
+            match index {
+                0 => self.draw_line(
+                    center_x.saturating_sub(radius / 2),
+                    center_y,
+                    center_x + radius / 2,
+                    center_y,
+                    mark,
+                ),
+                1 => {
+                    let size = radius.max(2);
+                    self.fill_rect(center_x - size, center_y - size, size * 2 + 1, 1, mark);
+                    self.fill_rect(center_x - size, center_y + size, size * 2 + 1, 1, mark);
+                    self.fill_rect(center_x - size, center_y - size, 1, size * 2 + 1, mark);
+                    self.fill_rect(center_x + size, center_y - size, 1, size * 2 + 1, mark);
+                }
+                _ => {
+                    self.draw_line(
+                        center_x.saturating_sub(radius / 2),
+                        center_y.saturating_sub(radius / 2),
+                        center_x + radius / 2,
+                        center_y + radius / 2,
+                        mark,
+                    );
+                    self.draw_line(
+                        center_x.saturating_sub(radius / 2),
+                        center_y + radius / 2,
+                        center_x + radius / 2,
+                        center_y.saturating_sub(radius / 2),
+                        mark,
+                    );
+                }
             }
         }
     }

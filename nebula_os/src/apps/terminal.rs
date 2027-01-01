@@ -233,9 +233,6 @@ fn handle_input(window: &mut Window, ch: u8) {
             } else if command == "shutdown" {
                 crate::exit_qemu(crate::QemuExitCode::Success);
                 crate::hlt_loop();
-            } else if command == "install" {
-                crate::nebula_fs::zfs::format(0, 0);
-                "NebulaFS formatted successfully"
             } else if command == "neofetch" {
                 // ASCII art: big "N" in a circle
                 let art = r"
@@ -264,7 +261,6 @@ fn handle_input(window: &mut Window, ch: u8) {
                  crfile   | create file\n\
                  edit     | edit (overwrite) file\n\
                  help     | list of commands\n\
-                 install  | format NebulaFS\n\
                  list     | list files in root\n\
                  neofetch | to flex that you use NebulaOS btw\n\
                  read     | read file\n\
