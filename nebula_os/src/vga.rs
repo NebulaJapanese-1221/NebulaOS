@@ -82,6 +82,14 @@ impl ColorCode {
     pub fn new(foreground: Color, background: Color) -> ColorCode {
         ColorCode((background as u8) << 4 | (foreground as u8))
     }
+
+    pub const fn foreground_index(self) -> u8 {
+        self.0 & 0x0F
+    }
+
+    pub const fn background_index(self) -> u8 {
+        self.0 >> 4
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -2,6 +2,7 @@
 *.img
 *.bin
 target/
+/build/
 *.o
 multiboot2_header.bin
 !nebula_os/src/arch/boot.asm

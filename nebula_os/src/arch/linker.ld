@@ -1,40 +1,44 @@
-ENTRY(stage2_start)
+ENTRY(_start)
 
 SECTIONS
 {
-    /* Stage 2 starts right after boot sector (0x7E00) */
-    . = 0x7E00;
+    . = 1M;
 
-    __stage2_start = .;
+    .multiboot2_header : ALIGN(8)
+    {
+        KEEP(*(.multiboot2_header))
+    }
 
-    .text : ALIGN(1)
+    .text : ALIGN(4K)
     {
         *(.text)
         *(.text.*)
     }
 
-    .rodata : ALIGN(1)
+    .rodata : ALIGN(4K)
     {
         *(.rodata)
         *(.rodata.*)
     }
 
-    .data : ALIGN(1)
+    .data : ALIGN(4K)
     {
         *(.data)
         *(.data.*)
+        *(.got)
     }
 
-    .bss : ALIGN(1)
+    .bss (NOLOAD) : ALIGN(4K)
     {
         *(.bss)
+        *(.bss.*)
         *(COMMON)
     }
 
-    __stage2_end = .;
-
     /DISCARD/ : {
         *(.eh_frame)
+        *(.eh_frame_hdr)
         *(.comment)
+        *(.note .note.*)
     }
 }

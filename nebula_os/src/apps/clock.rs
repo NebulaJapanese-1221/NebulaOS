@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 use alloc::borrow::ToOwned;
 
 pub fn create_window() -> Window {
-    let w = Window::new("Clock".to_owned(), 5, 32, 50, 6);
+    let w = Window::new("Clock".to_owned(), 5, 18, 50, 6);
     w
 }
 

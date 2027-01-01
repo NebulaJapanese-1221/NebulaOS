@@ -6,6 +6,8 @@ extern crate alloc;
 
 pub mod serial;
 pub mod vga;
+pub mod graphics;
+pub mod mouse;
 pub mod interrupts;
 pub mod exception;
 pub mod gdt;
@@ -54,21 +56,27 @@ pub fn rdtsc() -> u64 {
 }
 
 #[no_mangle]
-pub extern "C" fn kernel_main() -> ! {
-    // Write 'N' to VGA text mode to confirm we reached kernel_main
-    unsafe {
-        let vga: *mut u8 = 0xB8000 as *mut u8;
-        *vga = b'N';
-        *vga.add(1) = 0x0F;
-    }
-
+pub extern "C" fn kernel_main(boot_info_ptr: u64) -> ! {
     gdt::init();
     interrupts::init();
+    allocator::init_heap();
+    keyboard::init();
+
+    let mut framebuffer = graphics::Framebuffer::from_multiboot(boot_info_ptr)
+        .unwrap_or_else(|error| panic!("Framebuffer initialization failed: {}", error));
+    if let Err(error) = mouse::init(framebuffer.width(), framebuffer.height()) {
+        serial_print!("PS/2 mouse initialization failed: {}\n", error);
+    }
+
+    serial_print!(
+        "NebulaOS graphical desktop: {}x{}x{} framebuffer\n",
+        framebuffer.width(),
+        framebuffer.height(),
+        framebuffer.bits_per_pixel()
+    );
     x86_64::instructions::interrupts::enable();
 
-    print!("NebulaOS booting...\n");
-
-    loop {}
+    window_manager::wm::gui(&mut framebuffer)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

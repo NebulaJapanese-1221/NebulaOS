@@ -1,7 +1,7 @@
 # NebulaOS *(v. 0.0.1)*
 
 
-**NebulaOS** is an operating system written from scratch in Rust by NebulaJapanese-1221. It is capable of running on all 64-bit x86 architecture computers with BIOS and has been found to run on QEMU as a virtual machine emulator.
+**NebulaOS** is an operating system written from scratch in Rust by NebulaJapanese-1221. It is capable of running on 64-bit x86 computers with GRUB and has been tested in QEMU as a virtual machine emulator.
 It is a fork of ParvaOS by Francesco Giannice
 
 ## Features
@@ -25,7 +25,7 @@ Documentation is available in [doc](doc/Commands.md)/ folder
 
 ## How to run NebulaOS?
 
-To use NebulaOS you can just download the `NebulaOS.img` file from the release section in GitHub, and then use it on real hardware or just on a virtual machine (I've tested that on QEMU everything works).
+To use NebulaOS, download the `NebulaOS.iso` file from the releases and boot it from GRUB or in a virtual machine.
 
 If you don't want to just download the image file and you'd like to compile everything from scratch, see the section below...
 
@@ -63,23 +63,23 @@ git clone https://github.com/NebulaJapanese-1221/NebulaOS.git
 cd NebulaOS
 ```
 
-### 4. Install the needed crates
+### 4. Install the nightly Rust toolchain
 
-To build the image of the operating system there are some stuff you need to have installed. Just type the following command (it uses the makefile) for a complete setup:
+The kernel uses nightly Rust features. Install the required toolchain with:
 ```
 make setup
 ```
 
-### 5. Compile the Rust code:
+### 5. Build the bootable ISO:
 
-To build the ISO image of the operating system you can use the Makefile just typing
+Build the kernel and create a GRUB/Multiboot2 ISO with:
 ```
 make image
 ```
 
 ### 6. Run NebulaOS:
 
-Once the ISO image is created, you can run it with QEMU typing in the terminal
+Once the ISO image is created, run it in QEMU with:
 
 ```
 make run

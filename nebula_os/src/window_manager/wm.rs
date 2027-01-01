@@ -1,6 +1,6 @@
-use core::num;
-
 use alloc::{borrow::ToOwned, string::String, vec::Vec, vec};
+use crate::graphics::Framebuffer;
+use crate::mouse::{self, MouseSnapshot};
 use x86_64::instructions::hlt;
 use crate::{
     vga::{Color, ColorCode, ScreenChar, BUFFER_HEIGHT, BUFFER_WIDTH}, 
@@ -19,14 +19,14 @@ pub struct Window {
     pub y_pos: usize,
     pub width: usize,
     pub height: usize,
+    pub is_minimized: bool,
+    pub is_open: bool,
     pub input_buffer: String,
     pub command_history: Vec<String>,
     pub current_line: usize,
     pub cursor_pos: usize,
     pub needs_redraw: bool,
     pub move_mode: bool,
-    pub prev_x: usize,
-    pub prev_y: usize,
     pub is_fullscreen: bool,       
     pub original_x: usize,         
     pub original_y: usize,         
@@ -37,6 +37,10 @@ pub struct Window {
 
 impl Window {
     pub fn new(name: String, x_pos: usize, y_pos: usize, width: usize, height: usize) -> Self {
+        let width = width.clamp(2, BUFFER_WIDTH);
+        let height = height.clamp(2, BUFFER_HEIGHT - 1);
+        let x_pos = x_pos.min(BUFFER_WIDTH - width);
+        let y_pos = y_pos.min(BUFFER_HEIGHT - height - 1);
         let mut contents = alloc::vec![
             alloc::vec![ScreenChar::new(b' ', ColorCode::new(Color::White, Color::Black)); width];
             height - 1
@@ -55,14 +59,14 @@ impl Window {
             y_pos,
             width,
             height,
+            is_minimized: false,
+            is_open: true,
             input_buffer: String::new(),
             command_history: Vec::new(),
             current_line: 0,
             cursor_pos: 2,  // Start after "> "
             needs_redraw: true,
             move_mode: false,
-            prev_x: x_pos,
-            prev_y: y_pos,
             is_fullscreen: false,
             original_x: x_pos,
             original_y: y_pos,
@@ -73,36 +77,56 @@ impl Window {
     }
 
     pub fn draw(&self, buffer: &mut Buffer2D) {
-        // Clear previous position if moved
-        if self.x_pos != self.prev_x || self.y_pos != self.prev_y {
-            self.clear_previous_position(buffer);
+        if !self.is_open || self.is_minimized {
+            return;
         }
 
-        // Clear only the previous cursor position
-        self.clear_previous_cursor(buffer);
-
-        // Draw header (only if needed)
         let header_color = ColorCode::new(Color::White, Color::Blue);
         let header_row = self.y_pos;
         for col in 0..self.width {
             buffer[header_row][self.x_pos + col] = ScreenChar::new(b' ', header_color);
         }
 
-        // Write the name centered in the header
+        let title_width = self.width.saturating_sub(3);
         let name_bytes = self.name.as_bytes();
-        let start = (self.width.saturating_sub(name_bytes.len())) / 2;
+        let start = title_width.saturating_sub(name_bytes.len()) / 2;
         for (i, &b) in name_bytes.iter().enumerate() {
-            if start + i < self.width {
+            if start + i < title_width {
                 buffer[header_row][self.x_pos + start + i] = ScreenChar::new(b, header_color);
             }
         }
 
-        // Draw window contents
+        let controls = [
+            (b'-', Color::Yellow),
+            (b'+', Color::Green),
+            (b'x', Color::LightRed),
+        ];
+        for (offset, (character, background)) in controls.iter().enumerate() {
+            let col = self.x_pos + self.width - controls.len() + offset;
+            buffer[header_row][col] = ScreenChar::new(
+                *character,
+                ColorCode::new(Color::White, *background),
+            );
+        }
+
+        for row in self.y_pos + 1..(self.y_pos + self.height).min(BUFFER_HEIGHT - 1) {
+            for col in self.x_pos..self.x_pos + self.width {
+                buffer[row][col] = ScreenChar::new(
+                    b' ',
+                    ColorCode::new(Color::White, Color::Black),
+                );
+            }
+        }
+
         for (row_idx, row) in self.contents.iter().enumerate() {
             let screen_row = self.y_pos + 1 + row_idx;
             for (col_idx, &ch) in row.iter().enumerate() {
                 let screen_col = self.x_pos + col_idx;
-                if screen_row < BUFFER_HEIGHT && screen_col < BUFFER_WIDTH {
+                if screen_row < BUFFER_HEIGHT - 1
+                    && screen_row < self.y_pos + self.height
+                    && screen_col < BUFFER_WIDTH
+                    && screen_col < self.x_pos + self.width
+                {
                     buffer[screen_row][screen_col] = ch;
                 }
             }
@@ -111,7 +135,10 @@ impl Window {
         // Draw new cursor
         let cursor_row = self.y_pos + 1 + self.current_line;
         let cursor_col = self.x_pos + self.cursor_pos;
-        if cursor_row < BUFFER_HEIGHT && cursor_col < BUFFER_WIDTH {
+        if cursor_row < BUFFER_HEIGHT - 1
+            && cursor_col < BUFFER_WIDTH
+            && self.current_line < self.contents.len()
+        {
             buffer[cursor_row][cursor_col] = ScreenChar::new(
                 b'_',
                 ColorCode::new(Color::White, Color::Black)
@@ -119,22 +146,7 @@ impl Window {
         }
     }
 
-    fn clear_previous_cursor(&self, buffer: &mut Buffer2D) {
-        let prev_cursor_row = self.y_pos + 1 + self.current_line;
-        let prev_cursor_col = self.x_pos + self.cursor_pos;
-        if prev_cursor_row < BUFFER_HEIGHT && prev_cursor_col < BUFFER_WIDTH {
-            buffer[prev_cursor_row][prev_cursor_col] = ScreenChar::new(
-                self.contents[self.current_line][self.cursor_pos].ascii_character,
-                ColorCode::new(Color::White, Color::Black)
-            );
-        }
-    } 
-
     pub fn move_window(&mut self, dx: isize, dy: isize) {
-        self.prev_x = self.x_pos;
-        self.prev_y = self.y_pos;
-        
-        // Calculate new position with bounds checking
         let new_x = (self.x_pos as isize + dx)
             .max(0)
             .min((BUFFER_WIDTH - self.width) as isize) as usize;
@@ -150,31 +162,39 @@ impl Window {
         }
     }
 
-    fn clear_previous_position(&self, buffer: &mut Buffer2D) {
-        // Clear previous header with bounds checking
-        for col in 0..self.width {
-            let screen_col = self.prev_x + col;
-            if self.prev_y < BUFFER_HEIGHT && screen_col < BUFFER_WIDTH {
-                buffer[self.prev_y][screen_col] = ScreenChar {
-                    ascii_character: b' ',
-                    color_code: ColorCode::new(Color::White, DESKTOP_BG),
-                };
-            }
+    fn toggle_fullscreen(&mut self) {
+        if self.is_fullscreen {
+            self.x_pos = self.original_x;
+            self.y_pos = self.original_y;
+            self.width = self.original_width;
+            self.height = self.original_height;
+            self.is_fullscreen = false;
+        } else {
+            self.original_x = self.x_pos;
+            self.original_y = self.y_pos;
+            self.original_width = self.width;
+            self.original_height = self.height;
+            self.x_pos = 0;
+            self.y_pos = 0;
+            self.width = BUFFER_WIDTH;
+            self.height = BUFFER_HEIGHT - 1;
+            self.is_fullscreen = true;
         }
-        
-        // Clear previous content with bounds checking
-        for row in 0..self.height {
-            for col in 0..self.width {
-                let screen_row = self.prev_y + 1 + row;
-                let screen_col = self.prev_x + col;
-                if screen_row < BUFFER_HEIGHT && screen_col < BUFFER_WIDTH {
-                    buffer[screen_row][screen_col] = ScreenChar {
-                        ascii_character: b' ',
-                        color_code: ColorCode::new(Color::White, DESKTOP_BG),
-                    };
-                }
-            }
+
+        let content_height = self.height - 1;
+        let mut resized = alloc::vec![
+            alloc::vec![ScreenChar::new(b' ', ColorCode::new(Color::White, Color::Black)); self.width];
+            content_height
+        ];
+        let start = self.contents.len().saturating_sub(content_height);
+        for (new_row, old_row) in self.contents.iter().skip(start).enumerate() {
+            let length = old_row.len().min(self.width);
+            resized[new_row][..length].copy_from_slice(&old_row[..length]);
         }
+        self.contents = resized;
+        self.current_line = self.current_line.saturating_sub(start).min(content_height - 1);
+        self.cursor_pos = self.cursor_pos.min(self.width - 1);
+        self.needs_redraw = true;
     }
 }
 
@@ -203,6 +223,23 @@ impl WindowManager {
         if idx < self.windows.len() {
             self.focus_idx = idx;
         }
+    }
+
+    pub fn raise(&mut self, idx: usize) {
+        if idx >= self.windows.len() {
+            return;
+        }
+        let window = self.windows.remove(idx);
+        self.windows.push(window);
+        self.focus_idx = self.windows.len() - 1;
+    }
+
+    pub fn window_mut(&mut self, idx: usize) -> Option<&mut Window> {
+        self.windows.get_mut(idx)
+    }
+
+    pub fn focus_index(&self) -> usize {
+        self.focus_idx
     }
 
     pub fn get_focused_mut(&mut self) -> Option<&mut Window> {
@@ -397,15 +434,13 @@ pub fn gui() -> ! {
     let settings = crate::apps::settings::create_window();
 
     let mut wm = WindowManager::new();
-    wm.add(terminal);
-    wm.add(filemgr);
-    wm.add(clock);
     wm.add(settings);
-    // Focus the first window initially
-    wm.focus(0);
+    wm.add(clock);
+    wm.add(filemgr);
+    wm.add(terminal);
+    wm.focus(3);
 
     let mut desktop = Desktop::new();
-    let mut mouse = Mouse::new();
 
     // Initial draw: all windows, then taskbar
     for w in wm.windows() {
@@ -417,31 +452,6 @@ pub fn gui() -> ! {
     loop {
         // halt until next interrupt (keyboard or timer)
         hlt();
-
-        // Poll mouse
-        mouse.poll();
-        let (mx, my) = mouse.position();
-        let left = mouse.left_pressed();
-
-        // Mouse click: if the left button is pressed and the mouse is over
-        // a window's title bar, focus that window.
-        if left {
-            // Find a window whose title bar (y == y_pos + 1) contains the mouse x
-            for i in 0..wm.windows().len() {
-                let w = &wm.windows()[i];
-                if my == w.y_pos + 1 && mx >= w.x_pos && mx < w.x_pos + w.width {
-                    wm.focus(i);
-                    break;
-                }
-            }
-            // Drag: while the left button is held, move the focused window
-            // so that its top-left corner follows the mouse.
-            if let Some(focused) = wm.get_focused_mut() {
-                focused.x_pos = mx;
-                focused.y_pos = my;
-                focused.needs_redraw = true;
-            }
-        }
 
         // Keyboard input: route to the focused window
         let mut queue = INPUT_QUEUE.lock();

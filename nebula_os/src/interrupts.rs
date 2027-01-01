@@ -41,7 +41,7 @@ macro_rules! irq_handler {
         pub extern "x86-interrupt" fn $handler(_stack_frame: InterruptStackFrame) {
             let handlers = IRQ_HANDLERS.lock();
             handlers[$irq]();
-            send_eoi(interrupt_index($irq));
+            send_eoi($irq);
         }
     };
 }
@@ -110,21 +110,6 @@ pub extern "x86-interrupt" fn machine_check_handler(_stack_frame: InterruptStack
     exception::handle_exception(18, "Machine Check", None, _stack_frame);
 }
 
-// Reserved exceptions (no error code)
-exception_no_error!(reserved_15_handler, 15, "Reserved");
-exception_no_error!(reserved_20_handler, 20, "Reserved");
-exception_no_error!(reserved_21_handler, 21, "Reserved");
-exception_no_error!(reserved_22_handler, 22, "Reserved");
-exception_no_error!(reserved_23_handler, 23, "Reserved");
-exception_no_error!(reserved_24_handler, 24, "Reserved");
-exception_no_error!(reserved_25_handler, 25, "Reserved");
-exception_no_error!(reserved_26_handler, 26, "Reserved");
-exception_no_error!(reserved_27_handler, 27, "Reserved");
-exception_no_error!(reserved_28_handler, 28, "Reserved");
-exception_no_error!(reserved_29_handler, 29, "Reserved");
-exception_no_error!(reserved_30_handler, 30, "Reserved");
-exception_no_error!(reserved_31_handler, 31, "Reserved");
-
 // Exceptions with error codes (u64)
 exception_with_error_u64!(invalid_tss_handler, 10, "Invalid TSS");
 exception_with_error_u64!(segment_not_present_handler, 11, "Segment Not Present");
@@ -158,21 +143,6 @@ lazy_static! {
         idt.x87_floating_point.set_handler_fn(x87_floating_point_handler);
         idt.machine_check.set_handler_fn(machine_check_handler);
         idt.simd_floating_point.set_handler_fn(simd_floating_point_handler);
-
-        // Reserved exceptions
-        idt[15].set_handler_fn(reserved_15_handler);
-        idt[20].set_handler_fn(reserved_20_handler);
-        idt[21].set_handler_fn(reserved_21_handler);
-        idt[22].set_handler_fn(reserved_22_handler);
-        idt[23].set_handler_fn(reserved_23_handler);
-        idt[24].set_handler_fn(reserved_24_handler);
-        idt[25].set_handler_fn(reserved_25_handler);
-        idt[26].set_handler_fn(reserved_26_handler);
-        idt[27].set_handler_fn(reserved_27_handler);
-        idt[28].set_handler_fn(reserved_28_handler);
-        idt[29].set_handler_fn(reserved_29_handler);
-        idt[30].set_handler_fn(reserved_30_handler);
-        idt[31].set_handler_fn(reserved_31_handler);
 
         // Exceptions with error codes (u64)
         unsafe {
@@ -210,7 +180,41 @@ lazy_static! {
 }
 
 pub fn init() {
+    remap_pic();
     IDT.load();
+}
+
+fn remap_pic() {
+    let mut pic1_command: Port<u8> = Port::new(0x20);
+    let mut pic1_data: Port<u8> = Port::new(0x21);
+    let mut pic2_command: Port<u8> = Port::new(0xA0);
+    let mut pic2_data: Port<u8> = Port::new(0xA1);
+    let mut wait_port: Port<u8> = Port::new(0x80);
+
+    unsafe {
+        let pic1_mask = pic1_data.read();
+        let pic2_mask = pic2_data.read();
+
+        pic1_command.write(0x11);
+        wait_port.write(0);
+        pic2_command.write(0x11);
+        wait_port.write(0);
+        pic1_data.write(PIC_1_OFFSET);
+        wait_port.write(0);
+        pic2_data.write(PIC_2_OFFSET);
+        wait_port.write(0);
+        pic1_data.write(4);
+        wait_port.write(0);
+        pic2_data.write(2);
+        wait_port.write(0);
+        pic1_data.write(0x01);
+        wait_port.write(0);
+        pic2_data.write(0x01);
+        wait_port.write(0);
+
+        pic1_data.write(pic1_mask);
+        pic2_data.write(pic2_mask);
+    }
 }
 
 pub fn set_irq_handler(irq: u8, handler: fn()) {
@@ -218,6 +222,9 @@ pub fn set_irq_handler(irq: u8, handler: fn()) {
         let mut handlers = IRQ_HANDLERS.lock();
         handlers[irq as usize] = handler;
 
+        if irq >= 8 {
+            clear_irq_mask(2);
+        }
         clear_irq_mask(irq);
     });
 }
