@@ -13,6 +13,10 @@ const PIC1: u16 = 0x21;
 const PIC2: u16 = 0xA1;
 
 pub fn send_eoi(irq: u8) {
+    crate::hardware::InterruptController::end_of_interrupt(&crate::hardware::LegacyPic, irq);
+}
+
+pub(crate) fn send_pic_eoi(irq: u8) {
     if irq >= 8 {
         unsafe { Port::new(PIC2).write(0x20u8) };
     }

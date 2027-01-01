@@ -142,7 +142,10 @@ pub fn init(boot_info_address: u64) -> Result<(), &'static str> {
     for area in memory_map.memory_areas() {
         if MemoryAreaType::from(area.typ()) == MemoryAreaType::Available {
             allocator.mark_available(area.start_address(), area.end_address());
-        } else {
+        }
+    }
+    for area in memory_map.memory_areas() {
+        if MemoryAreaType::from(area.typ()) != MemoryAreaType::Available {
             allocator.reserve(area.start_address(), area.end_address());
         }
     }
@@ -220,12 +223,8 @@ pub fn create_user_address_space(code: &[u8]) -> Result<UserAddressSpace, &'stat
         core::ptr::copy_nonoverlapping(kernel_root, root_table, 1);
     }
 
-    let mut mapper = unsafe {
-        OffsetPageTable::new(
-            unsafe { &mut *root_table },
-            VirtAddr::new(PHYSICAL_MEMORY_OFFSET),
-        )
-    };
+    let mut mapper =
+        unsafe { OffsetPageTable::new(&mut *root_table, VirtAddr::new(PHYSICAL_MEMORY_OFFSET)) };
     let mut page_table_allocator = PageTableFrameAllocator;
 
     for (page_index, chunk) in code.chunks(PAGE_SIZE as usize).enumerate() {
