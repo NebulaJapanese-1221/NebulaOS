@@ -1,11 +1,20 @@
 use core::ptr;
 
+use alloc::vec;
 use font8x8::{BASIC_FONTS, UnicodeFonts};
 use multiboot2::{BootInformation, BootInformationHeader, FramebufferType};
 
 use crate::vga::Color;
 
 const MAX_PHYSICAL_ADDRESS: u64 = 1 << 32;
+
+#[derive(Clone, Copy)]
+pub enum AppIcon {
+    Terminal,
+    Files,
+    Clock,
+    Settings,
+}
 
 pub struct Framebuffer {
     address: *mut u8,
@@ -14,6 +23,7 @@ pub struct Framebuffer {
     pitch: usize,
     bytes_per_pixel: usize,
     bits_per_pixel: u8,
+    back_buffer: alloc::vec::Vec<u8>,
     red: ColorField,
     green: ColorField,
     blue: ColorField,
@@ -81,6 +91,9 @@ impl Framebuffer {
         let framebuffer_size = pitch
             .checked_mul(height)
             .ok_or("Framebuffer dimensions overflow")?;
+        if bits_per_pixel == 32 && (tag.address() % 4 != 0 || pitch % 4 != 0) {
+            return Err("32-bit framebuffer is not word-aligned");
+        }
         let address_end = tag
             .address()
             .checked_add(framebuffer_size as u64)
@@ -96,6 +109,7 @@ impl Framebuffer {
             pitch,
             bytes_per_pixel,
             bits_per_pixel,
+            back_buffer: vec![0; framebuffer_size],
             red,
             green,
             blue,
@@ -116,6 +130,111 @@ impl Framebuffer {
 
     pub fn clear(&mut self, color: [u8; 3]) {
         self.fill_rect(0, 0, self.width, self.height, color);
+    }
+
+    pub fn present(&mut self) {
+        unsafe {
+            ptr::copy_nonoverlapping(
+                self.back_buffer.as_ptr(),
+                self.address,
+                self.back_buffer.len(),
+            );
+        }
+    }
+
+    pub fn draw_wallpaper(&mut self, aurora: bool) {
+        for y in 0..self.height {
+            let shade = (y * 30 / self.height) as u8;
+            let color = if aurora {
+                [8 + shade / 3, 10 + shade / 2, 35 + shade]
+            } else {
+                [5 + shade / 3, 13 + shade / 2, 38 + shade]
+            };
+            self.fill_rect(0, y, self.width, 1, color);
+        }
+
+        let accent = if aurora { [72, 48, 142] } else { [27, 59, 107] };
+        let center_x = self.width * 3 / 4;
+        let center_y = self.height * 2 / 5;
+        let planet_radius = self.height.min(self.width) / 7;
+        self.fill_circle(
+            center_x,
+            center_y,
+            planet_radius,
+            if aurora { [20, 18, 64] } else { [11, 27, 66] },
+        );
+        self.draw_circle(center_x, center_y, planet_radius, accent);
+
+        let band_color = if aurora { [34, 58, 112] } else { [16, 43, 91] };
+        for x in 0..self.width {
+            let wave = (x * 9 / self.width) % 17;
+            let band_y = self.height * 3 / 4 + wave * self.height / 140;
+            self.fill_rect(x, band_y, 1, 2, band_color);
+        }
+
+        const STARS: [(u16, u16); 24] = [
+            (42, 70), (115, 218), (182, 91), (231, 360), (298, 144), (346, 65),
+            (391, 272), (448, 118), (487, 405), (534, 187), (577, 66), (614, 324),
+            (655, 208), (701, 84), (742, 385), (789, 164), (824, 62), (861, 282),
+            (903, 112), (947, 352), (121, 473), (313, 521), (718, 536), (927, 487),
+        ];
+        for (index, (star_x, star_y)) in STARS.iter().enumerate() {
+            let x = usize::from(*star_x) * self.width / 1000;
+            let y = usize::from(*star_y) * self.height / 600;
+            let color = if index % 4 == 0 {
+                [180, 213, 255]
+            } else {
+                [97, 136, 190]
+            };
+            self.put_pixel(x, y, color);
+            if index % 5 == 0 {
+                self.put_pixel(x + 1, y, color);
+                self.put_pixel(x, y + 1, color);
+            }
+        }
+    }
+
+    pub fn draw_app_icon(&mut self, x: usize, y: usize, icon: AppIcon) {
+        self.fill_rect(x + 3, y + 4, 36, 36, [3, 8, 24]);
+
+        match icon {
+            AppIcon::Terminal => {
+                self.fill_rect(x, y, 36, 36, [61, 94, 173]);
+                self.fill_rect(x + 4, y + 7, 28, 23, [10, 18, 35]);
+                self.fill_rect(x + 4, y + 5, 28, 3, [122, 160, 237]);
+                self.draw_line(x + 9, y + 15, x + 14, y + 19, [104, 244, 184]);
+                self.draw_line(x + 14, y + 19, x + 9, y + 23, [104, 244, 184]);
+                self.fill_rect(x + 17, y + 22, 8, 2, [104, 244, 184]);
+            }
+            AppIcon::Files => {
+                self.fill_rect(x, y, 36, 36, [37, 81, 119]);
+                self.fill_rect(x + 5, y + 10, 26, 19, [239, 181, 70]);
+                self.fill_rect(x + 5, y + 7, 13, 6, [255, 213, 104]);
+                self.fill_rect(x + 8, y + 15, 20, 11, [250, 204, 97]);
+                self.fill_rect(x + 11, y + 18, 14, 2, [255, 239, 184]);
+                self.fill_rect(x + 11, y + 22, 10, 2, [255, 239, 184]);
+            }
+            AppIcon::Clock => {
+                self.fill_rect(x, y, 36, 36, [31, 113, 137]);
+                self.fill_circle(x + 18, y + 18, 13, [232, 246, 250]);
+                self.draw_circle(x + 18, y + 18, 13, [140, 225, 231]);
+                self.draw_line(x + 18, y + 18, x + 18, y + 9, [26, 65, 93]);
+                self.draw_line(x + 18, y + 18, x + 25, y + 21, [26, 65, 93]);
+                self.fill_rect(x + 16, y + 16, 4, 4, [40, 97, 126]);
+            }
+            AppIcon::Settings => {
+                self.fill_rect(x, y, 36, 36, [105, 76, 161]);
+                let gear = [221, 213, 255];
+                self.fill_rect(x + 16, y + 5, 4, 26, gear);
+                self.fill_rect(x + 5, y + 16, 26, 4, gear);
+                self.fill_rect(x + 8, y + 8, 5, 5, gear);
+                self.fill_rect(x + 23, y + 8, 5, 5, gear);
+                self.fill_rect(x + 8, y + 23, 5, 5, gear);
+                self.fill_rect(x + 23, y + 23, 5, 5, gear);
+                self.fill_circle(x + 18, y + 18, 6, [78, 54, 129]);
+                self.fill_circle(x + 18, y + 18, 2, [245, 239, 255]);
+            }
+        }
     }
 
     pub fn fill_rect(&mut self, x: usize, y: usize, width: usize, height: usize, color: [u8; 3]) {
@@ -220,19 +339,75 @@ impl Framebuffer {
             return;
         }
 
-        let pixel = self.address.wrapping_add(y * self.pitch + x * self.bytes_per_pixel);
+        let offset = y * self.pitch + x * self.bytes_per_pixel;
         let value = channel_value(color[0], self.red)
             | channel_value(color[1], self.green)
             | channel_value(color[2], self.blue);
-        if self.bits_per_pixel == 32 {
-            unsafe {
-                ptr::write_volatile(pixel.cast::<u32>(), value);
-            }
-        } else {
-            for byte in 0..self.bytes_per_pixel {
-                unsafe {
-                    ptr::write_volatile(pixel.add(byte), (value >> (byte * 8)) as u8);
+        for byte in 0..self.bytes_per_pixel {
+            self.back_buffer[offset + byte] = (value >> (byte * 8)) as u8;
+        }
+    }
+
+    fn fill_circle(&mut self, center_x: usize, center_y: usize, radius: usize, color: [u8; 3]) {
+        let radius_squared = (radius * radius) as isize;
+        for dy in -(radius as isize)..=radius as isize {
+            for dx in -(radius as isize)..=radius as isize {
+                if dx * dx + dy * dy <= radius_squared {
+                    self.put_pixel(
+                        center_x.saturating_add_signed(dx),
+                        center_y.saturating_add_signed(dy),
+                        color,
+                    );
                 }
+            }
+        }
+    }
+
+    fn draw_circle(&mut self, center_x: usize, center_y: usize, radius: usize, color: [u8; 3]) {
+        if radius == 0 {
+            self.put_pixel(center_x, center_y, color);
+            return;
+        }
+        let outer = (radius * radius) as isize;
+        let inner_radius = radius.saturating_sub(1);
+        let inner = (inner_radius * inner_radius) as isize;
+        for dy in -(radius as isize)..=radius as isize {
+            for dx in -(radius as isize)..=radius as isize {
+                let distance = dx * dx + dy * dy;
+                if distance <= outer && distance >= inner {
+                    self.put_pixel(
+                        center_x.saturating_add_signed(dx),
+                        center_y.saturating_add_signed(dy),
+                        color,
+                    );
+                }
+            }
+        }
+    }
+
+    fn draw_line(&mut self, x0: usize, y0: usize, x1: usize, y1: usize, color: [u8; 3]) {
+        let (mut x0, mut y0) = (x0 as isize, y0 as isize);
+        let (x1, y1) = (x1 as isize, y1 as isize);
+        let dx = (x1 - x0).abs();
+        let sx = if x0 < x1 { 1 } else { -1 };
+        let dy = -(y1 - y0).abs();
+        let sy = if y0 < y1 { 1 } else { -1 };
+        let mut error = dx + dy;
+        loop {
+            if x0 >= 0 && y0 >= 0 {
+                self.put_pixel(x0 as usize, y0 as usize, color);
+            }
+            if x0 == x1 && y0 == y1 {
+                break;
+            }
+            let doubled_error = 2 * error;
+            if doubled_error >= dy {
+                error += dy;
+                x0 += sx;
+            }
+            if doubled_error <= dx {
+                error += dx;
+                y0 += sy;
             }
         }
     }

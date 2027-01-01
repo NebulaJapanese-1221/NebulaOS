@@ -73,6 +73,29 @@ pub enum Color {
     White = 15,
 }
 
+impl Color {
+    pub const fn from_index(index: u8) -> Self {
+        match index {
+            0 => Self::Black,
+            1 => Self::Blue,
+            2 => Self::Green,
+            3 => Self::Cyan,
+            4 => Self::Red,
+            5 => Self::Magenta,
+            6 => Self::Brown,
+            7 => Self::LightGray,
+            8 => Self::DarkGray,
+            9 => Self::LightBlue,
+            10 => Self::LightGreen,
+            11 => Self::LightCyan,
+            12 => Self::LightRed,
+            13 => Self::Pink,
+            14 => Self::Yellow,
+            _ => Self::White,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(transparent)]
 // Combines a foreground and background color into a single byte: the background color takes the upper 4 bits, and the foreground takes the lower 4 bits

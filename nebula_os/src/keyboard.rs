@@ -1,10 +1,8 @@
 use lazy_static::lazy_static;
 use pc_keyboard::{layouts, DecodedKey, HandleControl, KeyCode, Keyboard, ScancodeSet1};
 use spin::Mutex;
-use x86_64::instructions::port::{Port, PortRead};
+use x86_64::instructions::port::Port;
 use crate::interrupts::INPUT_QUEUE;
-use spin::MutexGuard;
-use alloc::collections::vec_deque::VecDeque;
 
 
 #[cfg(feature = "qwerty")]
@@ -33,16 +31,18 @@ fn interrupt_handler() {
             let c = match key {
                 DecodedKey::Unicode(c)    => c,
                 DecodedKey::RawKey(kc)    => match kc {
-                    KeyCode::ArrowLeft  => '←',
-                    KeyCode::ArrowUp    => '↑',
-                    KeyCode::ArrowRight => '→',
-                    KeyCode::ArrowDown  => '↓',
+                    KeyCode::ArrowLeft  => '<',
+                    KeyCode::ArrowUp    => '^',
+                    KeyCode::ArrowRight => '>',
+                    KeyCode::ArrowDown  => 'v',
+                    KeyCode::F1         => '\u{f1}',
                     _                   => return,
                 }
             };
             // Instead of writing to the console, I put the char in the input queue:
-            let mut q = INPUT_QUEUE.lock();
-            q.push_back(c as u8);
+            if INPUT_QUEUE.lock().push_back(c as u8).is_err() {
+                crate::serial_print!("keyboard input queue is full\n");
+            }
         }
     }
 }

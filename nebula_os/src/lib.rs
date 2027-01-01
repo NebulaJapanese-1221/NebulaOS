@@ -60,6 +60,8 @@ pub extern "C" fn kernel_main(boot_info_ptr: u64) -> ! {
     gdt::init();
     interrupts::init();
     allocator::init_heap();
+    memory::init(boot_info_ptr)
+        .unwrap_or_else(|error| panic!("Physical memory initialization failed: {}", error));
     keyboard::init();
 
     let mut framebuffer = graphics::Framebuffer::from_multiboot(boot_info_ptr)

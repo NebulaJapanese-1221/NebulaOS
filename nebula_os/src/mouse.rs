@@ -1,6 +1,6 @@
 use lazy_static::lazy_static;
 use spin::Mutex;
-use x86_64::instructions::port::{Port, PortRead, PortWrite};
+use x86_64::instructions::port::Port;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MouseSnapshot {
@@ -60,12 +60,14 @@ pub fn init(width: usize, height: usize) -> Result<(), &'static str> {
 }
 
 pub fn snapshot() -> MouseSnapshot {
-    let state = MOUSE_STATE.lock();
-    MouseSnapshot {
-        x: state.x,
-        y: state.y,
-        buttons: state.buttons,
-    }
+    x86_64::instructions::interrupts::without_interrupts(|| {
+        let state = MOUSE_STATE.lock();
+        MouseSnapshot {
+            x: state.x,
+            y: state.y,
+            buttons: state.buttons,
+        }
+    })
 }
 
 fn controller_command(command: u8) -> Result<(), &'static str> {
@@ -141,14 +143,20 @@ fn interrupt_handler() {
         return;
     }
 
-    let flags = state.packet[0];
+    let packet = state.packet;
+    apply_packet(&mut state, packet);
+    state.packet_len = 0;
+}
+
+fn apply_packet(state: &mut MouseState, packet: [u8; 3]) {
+    let flags = packet[0];
     let delta_x = if flags & 0x40 == 0 {
-        state.packet[1] as i8 as isize
+        packet[1] as i8 as isize
     } else {
         0
     };
     let delta_y = if flags & 0x80 == 0 {
-        state.packet[2] as i8 as isize
+        packet[2] as i8 as isize
     } else {
         0
     };
@@ -157,5 +165,43 @@ fn interrupt_handler() {
     state.y = (state.y as isize - delta_y).clamp(0, state.height.saturating_sub(1) as isize)
         as usize;
     state.buttons = flags & 0x07;
-    state.packet_len = 0;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{apply_packet, MouseState};
+
+    fn state() -> MouseState {
+        MouseState {
+            x: 100,
+            y: 100,
+            width: 200,
+            height: 200,
+            buttons: 0,
+            packet: [0; 3],
+            packet_len: 0,
+        }
+    }
+
+    #[test]
+    fn packet_updates_signed_motion_and_button_state() {
+        let mut state = state();
+        apply_packet(&mut state, [0x09, 5, 3]);
+        assert_eq!((state.x, state.y, state.buttons), (105, 97, 1));
+
+        apply_packet(&mut state, [0x08, 0xFE, 0xFD]);
+        assert_eq!((state.x, state.y, state.buttons), (103, 100, 0));
+    }
+
+    #[test]
+    fn packet_clamps_pointer_and_ignores_overflowed_axes() {
+        let mut state = state();
+        apply_packet(&mut state, [0xC8, 0x7F, 0xFF]);
+        assert_eq!((state.x, state.y), (100, 100));
+
+        state.x = 10;
+        state.y = 10;
+        apply_packet(&mut state, [0x08, 0x80, 0x7F]);
+        assert_eq!((state.x, state.y), (0, 0));
+    }
 }

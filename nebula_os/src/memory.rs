@@ -1,37 +1,277 @@
-use x86_64::structures::paging::{Mapper, OffsetPageTable, Page, PageTable, PageTableFlags, PhysFrame, Size4KiB};
+use alloc::vec;
+use alloc::vec::Vec;
+use core::sync::atomic::{AtomicBool, Ordering};
+use multiboot2::{BootInformation, BootInformationHeader, MemoryAreaType};
+use spin::Mutex;
+use x86_64::structures::paging::{
+    Mapper, OffsetPageTable, Page, PageTable, PageTableFlags, PhysFrame, Size4KiB,
+};
 use x86_64::{PhysAddr, VirtAddr};
 
-// NOTE: This static is mutable but it'll be changed only once during initialization
-static mut PHYS_MEM_OFFSET: u64 = 0;
+const PAGE_SIZE: u64 = 4096;
+const MAX_PHYSICAL_ADDRESS: u64 = 1 << 32;
+const FRAME_COUNT: usize = (MAX_PHYSICAL_ADDRESS / PAGE_SIZE) as usize;
+const BITMAP_WORDS: usize = FRAME_COUNT.div_ceil(u64::BITS as usize);
+const PHYSICAL_MEMORY_OFFSET: u64 = 0;
 
-pub fn init() {
-    unsafe { PHYS_MEM_OFFSET = 0; }
-    let _mapper = unsafe { mapper(VirtAddr::new(PHYS_MEM_OFFSET)) };
+static FRAME_ALLOCATOR: Mutex<Option<FrameAllocator>> = Mutex::new(None);
+static MEMORY_INITIALIZED: AtomicBool = AtomicBool::new(false);
+
+struct FrameAllocator {
+    free_bitmap: Vec<u64>,
+    next_word: usize,
+    free_count: usize,
 }
 
-pub fn phys_to_virt(addr: PhysAddr) -> VirtAddr {
-    VirtAddr::new(addr.as_u64() + unsafe { PHYS_MEM_OFFSET })
+impl FrameAllocator {
+    fn empty() -> Self {
+        Self {
+            free_bitmap: vec![0; BITMAP_WORDS],
+            next_word: 0,
+            free_count: 0,
+        }
+    }
+
+    fn mark_available(&mut self, start: u64, end: u64) {
+        let start = align_up(start).min(MAX_PHYSICAL_ADDRESS);
+        let end = (end.min(MAX_PHYSICAL_ADDRESS) / PAGE_SIZE) * PAGE_SIZE;
+        if start >= end {
+            return;
+        }
+
+        for frame_index in (start / PAGE_SIZE) as usize..(end / PAGE_SIZE) as usize {
+            self.free_bitmap[frame_index / u64::BITS as usize] |=
+                1 << (frame_index % u64::BITS as usize);
+        }
+    }
+
+    fn reserve(&mut self, start: u64, end: u64) {
+        let first_frame = (start / PAGE_SIZE) as usize;
+        let end_frame = align_up(end).min(MAX_PHYSICAL_ADDRESS) as usize / PAGE_SIZE as usize;
+        for frame_index in first_frame.min(FRAME_COUNT)..end_frame.min(FRAME_COUNT) {
+            self.free_bitmap[frame_index / u64::BITS as usize] &=
+                !(1 << (frame_index % u64::BITS as usize));
+        }
+    }
+
+    fn recount(&mut self) {
+        self.free_count = self.free_bitmap.iter().map(|word| word.count_ones() as usize).sum();
+    }
+
+    fn allocate(&mut self) -> Option<PhysFrame<Size4KiB>> {
+        if self.free_count == 0 {
+            return None;
+        }
+
+        for offset in 0..BITMAP_WORDS {
+            let word_index = (self.next_word + offset) % BITMAP_WORDS;
+            let word = self.free_bitmap[word_index];
+            if word == 0 {
+                continue;
+            }
+
+            let bit_index = word.trailing_zeros() as usize;
+            let frame_index = word_index * u64::BITS as usize + bit_index;
+            if frame_index >= FRAME_COUNT {
+                continue;
+            }
+
+            self.free_bitmap[word_index] &= !(1 << bit_index);
+            self.free_count -= 1;
+            self.next_word = (word_index + 1) % BITMAP_WORDS;
+            let address = frame_index as u64 * PAGE_SIZE;
+            return Some(PhysFrame::containing_address(PhysAddr::new(address)));
+        }
+
+        None
+    }
+
+    fn deallocate(&mut self, frame: PhysFrame<Size4KiB>) -> Result<(), &'static str> {
+        let address = frame.start_address().as_u64();
+        if address >= MAX_PHYSICAL_ADDRESS || address % PAGE_SIZE != 0 {
+            return Err("physical frame is outside the managed address range");
+        }
+
+        let frame_index = (address / PAGE_SIZE) as usize;
+        let word_index = frame_index / u64::BITS as usize;
+        let bit = 1 << (frame_index % u64::BITS as usize);
+        if self.free_bitmap[word_index] & bit != 0 {
+            return Err("physical frame is already free");
+        }
+
+        self.free_bitmap[word_index] |= bit;
+        self.free_count += 1;
+        self.next_word = word_index;
+        Ok(())
+    }
 }
 
-pub fn virt_to_phys(addr: VirtAddr) -> Option<PhysAddr> {
-    let mut mapper = unsafe { mapper(VirtAddr::new(PHYS_MEM_OFFSET)) };
-    let page = Page::<Size4KiB>::containing_address(addr);
-    mapper.translate_page(page).ok().map(|frame| frame.start_address() + u64::from(addr.page_offset()))
+pub fn init(boot_info_address: u64) -> Result<(), &'static str> {
+    if MEMORY_INITIALIZED.load(Ordering::Acquire) {
+        return Err("physical memory manager was already initialized");
+    }
+
+    let boot_info_ptr = usize::try_from(boot_info_address)
+        .map_err(|_| "Multiboot information address is not representable")?
+        as *const BootInformationHeader;
+    let boot_info = unsafe { BootInformation::load(boot_info_ptr) }
+        .map_err(|_| "Multiboot information is invalid")?;
+    let memory_map = boot_info
+        .memory_map_tag()
+        .ok_or("GRUB did not provide a physical memory map")?;
+
+    let mut allocator = FrameAllocator::empty();
+    for area in memory_map.memory_areas() {
+        if MemoryAreaType::from(area.typ()) == MemoryAreaType::Available {
+            allocator.mark_available(area.start_address(), area.end_address());
+        }
+    }
+
+    allocator.reserve(0, 0x10_0000);
+    unsafe extern "C" {
+        static _kernel_start: u8;
+        static _kernel_end: u8;
+    }
+    let kernel_start = core::ptr::addr_of!(_kernel_start) as u64;
+    let kernel_end = core::ptr::addr_of!(_kernel_end) as u64;
+    allocator.reserve(kernel_start, kernel_end);
+
+    let boot_info_start = boot_info.start_address() as u64;
+    let boot_info_end = boot_info.end_address() as u64;
+    allocator.reserve(boot_info_start, boot_info_end);
+
+    if let Some(framebuffer_tag) = boot_info.framebuffer_tag() {
+        let framebuffer_size = u64::from(framebuffer_tag.pitch())
+            .checked_mul(u64::from(framebuffer_tag.height()))
+            .ok_or("framebuffer size overflows")?;
+        let framebuffer_end = framebuffer_tag
+            .address()
+            .checked_add(framebuffer_size)
+            .ok_or("framebuffer address overflows")?;
+        allocator.reserve(framebuffer_tag.address(), framebuffer_end);
+    }
+
+    allocator.recount();
+    if allocator.free_count == 0 {
+        return Err("physical memory map contains no usable frames");
+    }
+
+    *FRAME_ALLOCATOR.lock() = Some(allocator);
+    MEMORY_INITIALIZED.store(true, Ordering::Release);
+    Ok(())
+}
+
+pub fn allocate_frame() -> Option<PhysFrame<Size4KiB>> {
+    x86_64::instructions::interrupts::without_interrupts(|| {
+        FRAME_ALLOCATOR.lock().as_mut()?.allocate()
+    })
+}
+
+pub fn deallocate_frame(frame: PhysFrame<Size4KiB>) -> Result<(), &'static str> {
+    x86_64::instructions::interrupts::without_interrupts(|| {
+        FRAME_ALLOCATOR
+            .lock()
+            .as_mut()
+            .ok_or("physical memory manager is not initialized")?
+            .deallocate(frame)
+    })
+}
+
+pub fn free_frame_count() -> Result<usize, &'static str> {
+    FRAME_ALLOCATOR
+        .lock()
+        .as_ref()
+        .map(|allocator| allocator.free_count)
+        .ok_or("physical memory manager is not initialized")
 }
 
 pub unsafe fn mapper(physical_memory_offset: VirtAddr) -> OffsetPageTable<'static> {
-    let level_4_table = active_level_4_table(physical_memory_offset);
+    let level_4_table = unsafe { active_level_4_table(physical_memory_offset) };
     OffsetPageTable::new(level_4_table, physical_memory_offset)
+}
+
+pub unsafe fn map_page(
+    page: Page<Size4KiB>,
+    frame: PhysFrame<Size4KiB>,
+    flags: PageTableFlags,
+) -> Result<(), x86_64::structures::paging::mapper::MapToError<Size4KiB>> {
+    let mut mapper = unsafe { mapper(VirtAddr::new(PHYSICAL_MEMORY_OFFSET)) };
+    let mut frame_allocator = PageTableFrameAllocator;
+    unsafe {
+        mapper
+            .map_to(page, frame, flags, &mut frame_allocator)?
+            .flush();
+    }
+    Ok(())
+}
+
+pub fn phys_to_virt(addr: PhysAddr) -> VirtAddr {
+    VirtAddr::new(addr.as_u64() + PHYSICAL_MEMORY_OFFSET)
+}
+
+pub fn virt_to_phys(addr: VirtAddr) -> Option<PhysAddr> {
+    let mut mapper = unsafe { mapper(VirtAddr::new(PHYSICAL_MEMORY_OFFSET)) };
+    let page = Page::<Size4KiB>::containing_address(addr);
+    mapper
+        .translate_page(page)
+        .ok()
+        .map(|frame| frame.start_address() + u64::from(addr.page_offset()))
+}
+
+struct PageTableFrameAllocator;
+
+unsafe impl x86_64::structures::paging::FrameAllocator<Size4KiB> for PageTableFrameAllocator {
+    fn allocate_frame(&mut self) -> Option<PhysFrame<Size4KiB>> {
+        crate::memory::allocate_frame()
+    }
 }
 
 unsafe fn active_level_4_table(physical_memory_offset: VirtAddr) -> &'static mut PageTable {
     use x86_64::registers::control::Cr3;
 
     let (level_4_table_frame, _) = Cr3::read();
+    let virtual_address = physical_memory_offset + level_4_table_frame.start_address().as_u64();
+    let page_table_ptr: *mut PageTable = virtual_address.as_mut_ptr();
+    unsafe { &mut *page_table_ptr }
+}
 
-    let phys = level_4_table_frame.start_address();
-    let virt = physical_memory_offset + phys.as_u64();
-    let page_table_ptr: *mut PageTable = virt.as_mut_ptr();
+fn align_up(address: u64) -> u64 {
+    address.saturating_add(PAGE_SIZE - 1) / PAGE_SIZE * PAGE_SIZE
+}
 
-    &mut *page_table_ptr // unsafe
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn allocation_skips_reserved_frames_and_deallocation_reuses_frames() {
+        let mut allocator = FrameAllocator::empty();
+        allocator.mark_available(PAGE_SIZE, 6 * PAGE_SIZE);
+        allocator.reserve(2 * PAGE_SIZE, 3 * PAGE_SIZE);
+        allocator.recount();
+
+        let first = allocator.allocate().unwrap();
+        let second = allocator.allocate().unwrap();
+        assert_eq!(first.start_address().as_u64(), PAGE_SIZE);
+        assert_eq!(second.start_address().as_u64(), 3 * PAGE_SIZE);
+        assert_eq!(allocator.free_count, 2);
+
+        allocator.deallocate(first).unwrap();
+        assert_eq!(allocator.free_count, 3);
+        assert!(allocator.deallocate(first).is_err());
+        assert_eq!(allocator.allocate().unwrap(), first);
+    }
+
+    #[test]
+    fn allocation_respects_the_four_gibibyte_limit() {
+        let mut allocator = FrameAllocator::empty();
+        allocator.mark_available(MAX_PHYSICAL_ADDRESS - PAGE_SIZE, u64::MAX);
+        allocator.recount();
+
+        assert_eq!(
+            allocator.allocate().unwrap().start_address().as_u64(),
+            MAX_PHYSICAL_ADDRESS - PAGE_SIZE
+        );
+        assert!(allocator.allocate().is_none());
+    }
 }

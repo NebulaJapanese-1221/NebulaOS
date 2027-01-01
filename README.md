@@ -7,7 +7,7 @@ It is a fork of ParvaOS by Francesco Giannice
 ## Features
 
 - x86 CPU support (64 bit)
-- VGA Text Mode
+- GRUB-provided RGB framebuffer desktop
 - Serial output
 - CPU exceptions management
 - Paging
@@ -17,7 +17,9 @@ It is a fork of ParvaOS by Francesco Giannice
 - Driver ATA PIO Mode (Programmed Input/Output)
 - Custom File System ([NebulaFS](doc/NebulaFS.md))
 - Ability to save files on disk
-- Graphical User Interface (GUI)
+- Framebuffer-rendered desktop with wallpaper, app icons, Start menu, and Settings
+- Movable windows with minimize, maximize, and close controls
+- PS/2 mouse pointer, keyboard navigation, and double-buffered rendering
 
 ## Documentation
 
@@ -84,6 +86,8 @@ Once the ISO image is created, run it in QEMU with:
 ```
 make run
 ```
+
+GRUB selects the available framebuffer mode automatically; NebulaOS currently supports 24-bit and 32-bit RGB modes.
 
 ## Version
 

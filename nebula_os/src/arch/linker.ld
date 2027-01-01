@@ -3,6 +3,7 @@ ENTRY(_start)
 SECTIONS
 {
     . = 1M;
+    _kernel_start = .;
 
     .multiboot2_header : ALIGN(8)
     {
@@ -34,6 +35,8 @@ SECTIONS
         *(.bss.*)
         *(COMMON)
     }
+
+    _kernel_end = ALIGN(4K);
 
     /DISCARD/ : {
         *(.eh_frame)

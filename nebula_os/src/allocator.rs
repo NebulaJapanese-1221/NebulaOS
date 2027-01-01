@@ -6,7 +6,7 @@ use linked_list_allocator::LockedHeap;
 use spin::Mutex;
 use x86_64::VirtAddr;
 
-pub const HEAP_SIZE: usize = 1 << 20; // 1 MB
+pub const HEAP_SIZE: usize = 16 << 20;
 
 #[repr(align(4096))]
 struct Heap([u8; HEAP_SIZE]);

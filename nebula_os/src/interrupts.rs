@@ -1,12 +1,9 @@
-use crate::print;
 use crate::exception;
 use lazy_static::lazy_static;
 use spin::Mutex;
 use x86_64::instructions::interrupts;
-use x86_64::instructions::port::{Port, PortRead, PortWrite};
-use x86_64::registers::control::Cr2;
+use x86_64::instructions::port::Port;
 use x86_64::structures::idt::{InterruptDescriptorTable, InterruptStackFrame, PageFaultErrorCode};
-use alloc::collections::VecDeque;
 
 pub const PIC_1_OFFSET: u8 = 32;
 pub const PIC_2_OFFSET: u8 = PIC_1_OFFSET + 8;
@@ -22,9 +19,43 @@ pub fn send_eoi(irq: u8) {
 }
 
 lazy_static! {
-    // Global keyboard‐scancode queue
-    pub static ref INPUT_QUEUE: Mutex<VecDeque<u8>> =
-        Mutex::new(VecDeque::new());
+    pub static ref INPUT_QUEUE: Mutex<InputQueue> = Mutex::new(InputQueue::new());
+}
+
+pub struct InputQueue {
+    bytes: [u8; 128],
+    head: usize,
+    len: usize,
+}
+
+impl InputQueue {
+    pub const fn new() -> Self {
+        Self {
+            bytes: [0; 128],
+            head: 0,
+            len: 0,
+        }
+    }
+
+    pub fn push_back(&mut self, byte: u8) -> Result<(), ()> {
+        if self.len == self.bytes.len() {
+            return Err(());
+        }
+        let tail = (self.head + self.len) % self.bytes.len();
+        self.bytes[tail] = byte;
+        self.len += 1;
+        Ok(())
+    }
+
+    pub fn pop_front(&mut self) -> Option<u8> {
+        if self.len == 0 {
+            return None;
+        }
+        let byte = self.bytes[self.head];
+        self.head = (self.head + 1) % self.bytes.len();
+        self.len -= 1;
+        Some(byte)
+    }
 }
 
 // Translate IRQ into system interrupt
@@ -39,8 +70,11 @@ fn default_handler() {
 macro_rules! irq_handler {
     ($handler:ident, $irq:expr) => {
         pub extern "x86-interrupt" fn $handler(_stack_frame: InterruptStackFrame) {
-            let handlers = IRQ_HANDLERS.lock();
-            handlers[$irq]();
+            let handler = {
+                let handlers = IRQ_HANDLERS.lock();
+                handlers[$irq]
+            };
+            handler();
             send_eoi($irq);
         }
     };
@@ -242,6 +276,39 @@ pub fn clear_irq_mask(irq: u8) {
     unsafe {
         let value = port.read() & !(1 << if irq < 8 { irq } else { irq - 8 });
         port.write(value);
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::InputQueue;
+
+        #[test]
+        fn input_queue_preserves_order_across_wraparound() {
+            let mut queue = InputQueue::new();
+            for byte in 0..128 {
+                queue.push_back(byte).unwrap();
+            }
+            for byte in 0..64 {
+                assert_eq!(queue.pop_front(), Some(byte));
+            }
+            for byte in 128..192 {
+                queue.push_back(byte).unwrap();
+            }
+            for byte in 64..192 {
+                assert_eq!(queue.pop_front(), Some(byte));
+            }
+            assert_eq!(queue.pop_front(), None);
+        }
+
+        #[test]
+        fn input_queue_reports_full_without_overwriting_pending_input() {
+            let mut queue = InputQueue::new();
+            for byte in 0..128 {
+                queue.push_back(byte).unwrap();
+            }
+            assert!(queue.push_back(0xFF).is_err());
+            assert_eq!(queue.pop_front(), Some(0));
+        }
     }
 }
 
