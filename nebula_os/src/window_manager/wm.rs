@@ -95,7 +95,8 @@ impl Window {
             buffer[header_row][self.x_pos + col] = ScreenChar::new(b' ', header_color);
         }
 
-        let title_width = self.width.saturating_sub(3);
+        let controls_width = self.width.min(6);
+        let title_width = self.width.saturating_sub(controls_width);
         let name_bytes = self.name.as_bytes();
         let start = title_width.saturating_sub(name_bytes.len()) / 2;
         for (i, &b) in name_bytes.iter().enumerate() {
@@ -104,8 +105,8 @@ impl Window {
             }
         }
 
-        for offset in 0..3 {
-            let col = self.x_pos + self.width - 3 + offset;
+        for offset in 0..controls_width {
+            let col = self.x_pos + self.width - controls_width + offset;
             buffer[header_row][col] = ScreenChar::new(b' ', header_color);
         }
 
@@ -137,8 +138,7 @@ impl Window {
             && cursor_col < BUFFER_WIDTH
             && self.cursor_pos < self.width
             && self.current_line < self.contents.len()
-            && self.name != "Settings"
-            && self.name != "File Manager"
+            && self.name == "Terminal"
         {
             buffer[cursor_row][cursor_col] =
                 ScreenChar::new(b'_', ColorCode::new(Color::White, Color::Black));
@@ -244,6 +244,9 @@ impl WindowManager {
         if let Some(window) = self.windows.last_mut() {
             window.is_open = true;
             window.is_minimized = false;
+            if window.name == "Clock" {
+                crate::apps::clock::update_time(window);
+            }
         }
     }
 
@@ -706,8 +709,11 @@ fn handle_mouse(
                 );
             }
             let local_x = column - window.x_pos;
-            if row == window.y_pos && local_x >= window.width - 3 {
-                match local_x - (window.width - 3) {
+            let controls_width = window.width.min(6);
+            let controls_start = window.width - controls_width;
+            if row == window.y_pos && local_x >= controls_start {
+                let control = (local_x - controls_start) * 3 / controls_width;
+                match control {
                     0 => window.is_minimized = true,
                     1 => window.toggle_fullscreen(),
                     _ => {
@@ -818,6 +824,10 @@ fn handle_input(window: &mut Window, ch: u8, preferences: &mut DesktopPreference
             preferences.settings_category,
             preferences.settings_scroll,
         );
+        return;
+    }
+
+    if window.name != "Terminal" {
         return;
     }
 

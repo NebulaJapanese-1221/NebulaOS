@@ -448,7 +448,8 @@ impl Framebuffer {
             return;
         }
 
-        self.fill_rect(left + 4, top + 4, width, height, [2, 5, 16]);
+        self.fill_rect(right, top + 4, 4, height.saturating_sub(4), [2, 5, 16]);
+        self.fill_rect(left + 4, bottom, width.saturating_sub(4), 4, [2, 5, 16]);
         let border = if focused {
             [105, 160, 255]
         } else {
@@ -467,14 +468,19 @@ impl Framebuffer {
         self.fill_rect(left, top + height - 2, width, 2, border);
         self.fill_rect(left + 2, top + 2, width.saturating_sub(4), 2, title);
 
-        let cell_width = self.width / grid_columns;
         let cell_height = self.height / grid_rows;
-        let radius = (cell_width.min(cell_height) / 4).clamp(2, 5);
+        let controls_width = columns.min(6);
+        let controls_start = columns - controls_width;
+        let radius = (cell_height / 4).clamp(5, 7);
         for (index, color) in [[242, 184, 75], [87, 205, 142], [244, 100, 112]]
             .iter()
             .enumerate()
         {
-            let center_x = left + (columns - 3 + index) * cell_width + cell_width / 2;
+            let first_column = controls_start + index * controls_width / 3;
+            let end_column = controls_start + (index + 1) * controls_width / 3;
+            let first_x = first_column * self.width / grid_columns;
+            let end_x = end_column * self.width / grid_columns;
+            let center_x = (first_x + end_x) / 2;
             let center_y = top + cell_height / 2;
             self.fill_circle(center_x, center_y, radius, *color);
             let mark = [24, 30, 45];

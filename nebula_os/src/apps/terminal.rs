@@ -353,5 +353,21 @@ fn add_output_line(window: &mut Window, text: &str) {
     }
 }
 pub fn create_window() -> Window {
-    Window::new("Terminal".to_owned(), 5, 2, 65, 18)
+    let mut window = Window::new("Terminal".to_owned(), 5, 2, 65, 18);
+    for (row, (text, color)) in [
+        ("NebulaOS Terminal", Color::LightCyan),
+        ("Type help to see available commands.", Color::LightGray),
+        ("> ", Color::White),
+    ]
+    .iter()
+    .enumerate()
+    {
+        for (column, character) in text.bytes().take(window.width).enumerate() {
+            window.contents[row][column] =
+                ScreenChar::new(character, ColorCode::new(*color, Color::Black));
+        }
+    }
+    window.current_line = 2;
+    window.cursor_pos = 2;
+    window
 }
