@@ -1,6 +1,6 @@
 use alloc::vec::Vec;
 use core::ptr;
-use core::sync::atomic::{fence, Ordering};
+use core::sync::atomic::{fence, AtomicU32, Ordering};
 use spin::Mutex;
 use x86_64::structures::paging::{PhysFrame, Size4KiB};
 
@@ -30,6 +30,7 @@ const TRB_TYPE_TRANSFER_EVENT: u32 = 32;
 const COMPLETION_SUCCESS: u8 = 1;
 
 static CONTROLLER: Mutex<Option<XhciController>> = Mutex::new(None);
+static NEXT_BOT_TAG: AtomicU32 = AtomicU32::new(1);
 
 struct DmaPage {
     frame: PhysFrame<Size4KiB>,
@@ -84,6 +85,15 @@ struct UsbDevice {
     configuration_value: u8,
     interfaces: Vec<UsbInterface>,
     active_endpoints: Vec<ActiveEndpoint>,
+    mass_storage: Option<UsbMassStorageInfo>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UsbMassStorageInfo {
+    pub slot_id: u8,
+    pub root_port: u8,
+    pub block_count: u32,
+    pub block_size: u32,
 }
 
 struct UsbInterface {
@@ -159,6 +169,100 @@ pub fn poll_input() {
     }
 }
 
+pub fn mass_storage_devices() -> Vec<UsbMassStorageInfo> {
+    CONTROLLER
+        .lock()
+        .as_ref()
+        .map(|controller| {
+            controller
+                .devices
+                .iter()
+                .filter_map(|device| device.mass_storage)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+pub fn read_mass_storage_sector(
+    slot_id: u8,
+    lba: u32,
+    output: &mut [u8; 512],
+) -> Result<(), &'static str> {
+    let mut controller = CONTROLLER.lock();
+    let controller = controller
+        .as_mut()
+        .ok_or("xHCI controller is not initialized")?;
+    let device_index = controller
+        .devices
+        .iter()
+        .position(|device| device.slot_id == slot_id)
+        .ok_or("USB mass-storage device was not found")?;
+    let info = controller.devices[device_index]
+        .mass_storage
+        .ok_or("USB device is not a usable mass-storage device")?;
+    if info.block_size != 512 || lba >= info.block_count {
+        return Err("USB mass-storage sector is outside the supported range");
+    }
+
+    let lba_bytes = lba.to_be_bytes();
+    let command = [
+        0x28,
+        0,
+        lba_bytes[0],
+        lba_bytes[1],
+        lba_bytes[2],
+        lba_bytes[3],
+        0,
+        0,
+        1,
+        0,
+    ];
+    let data = controller.scsi_command_by_index(device_index, &command, 512, None)?;
+    if data.len() != output.len() {
+        return Err("USB mass-storage read returned a short sector");
+    }
+    output.copy_from_slice(&data);
+    Ok(())
+}
+
+pub fn write_mass_storage_sector(
+    slot_id: u8,
+    lba: u32,
+    input: &[u8; 512],
+) -> Result<(), &'static str> {
+    let mut controller = CONTROLLER.lock();
+    let controller = controller
+        .as_mut()
+        .ok_or("xHCI controller is not initialized")?;
+    let device_index = controller
+        .devices
+        .iter()
+        .position(|device| device.slot_id == slot_id)
+        .ok_or("USB mass-storage device was not found")?;
+    let info = controller.devices[device_index]
+        .mass_storage
+        .ok_or("USB device is not a usable mass-storage device")?;
+    if info.block_size != 512 || lba >= info.block_count {
+        return Err("USB mass-storage sector is outside the supported range");
+    }
+
+    let lba_bytes = lba.to_be_bytes();
+    let command = [
+        0x2A,
+        0,
+        lba_bytes[0],
+        lba_bytes[1],
+        lba_bytes[2],
+        lba_bytes[3],
+        0,
+        0,
+        1,
+        0,
+    ];
+    controller.scsi_command_by_index(device_index, &command, 512, Some(input))?;
+    Ok(())
+}
+
 fn is_xhci(device: &crate::hardware::PciDevice) -> bool {
     device.class == 0x0C && device.subclass == 0x03 && device.programming_interface == 0x30
 }
@@ -175,9 +279,6 @@ impl XhciController {
         let cap_length = read_u8(mmio_base, 0) as usize;
         let hcs_params1 = read_u32(mmio_base, 0x04);
         let hcc_params1 = read_u32(mmio_base, 0x10);
-        if hcc_params1 & 1 == 0 {
-            return Err("xHCI controller does not support 64-bit addressing");
-        }
         let doorbell_offset = read_u32(mmio_base, 0x14);
         let runtime_offset = read_u32(mmio_base, 0x18);
         let offsets = decode_register_offsets(cap_length, doorbell_offset, runtime_offset)?;
@@ -341,6 +442,7 @@ impl XhciController {
             configuration_value: 0,
             interfaces: Vec::new(),
             active_endpoints: Vec::new(),
+            mass_storage: None,
         };
         let descriptor = self.control_in(&mut device, 0x80, 6, 0x0100, 0, 18)?;
         if descriptor.len() < 18 || descriptor[0] < 18 || descriptor[1] != 1 {
@@ -386,7 +488,7 @@ impl XhciController {
                 protocol,
                 endpoint_count
             );
-            if class == 3 && subclass == 1 && protocol <= 2 {
+            if class == 3 && subclass == 1 && matches!(protocol, 1 | 2) {
                 self.control_no_data(
                     &mut device,
                     0x21,
@@ -407,14 +509,22 @@ impl XhciController {
             }
         }
         self.configure_device_endpoints(&mut device)?;
+        if device.interfaces.iter().any(|interface| {
+            interface.class == 8 && interface.subclass == 6 && interface.protocol == 0x50
+        }) {
+            if let Err(error) = self.initialize_mass_storage(&mut device) {
+                crate::serial_print!("USB mass-storage initialization failed: {}\n", error);
+            }
+        }
         Ok(device)
     }
 
     fn configure_device_endpoints(&mut self, device: &mut UsbDevice) -> Result<(), &'static str> {
         let mut selected = Vec::new();
         for interface in &device.interfaces {
-            let is_boot_hid =
-                interface.class == 3 && interface.subclass == 1 && interface.protocol <= 2;
+            let is_boot_hid = interface.class == 3
+                && interface.subclass == 1
+                && matches!(interface.protocol, 1 | 2);
             let is_mass_storage = interface.class == 8
                 && interface.subclass == 6
                 && interface.protocol == 0x50;
@@ -506,6 +616,222 @@ impl XhciController {
         Ok(())
     }
 
+    fn initialize_mass_storage(&mut self, device: &mut UsbDevice) -> Result<(), &'static str> {
+        let interface_number = device
+            .interfaces
+            .iter()
+            .find(|interface| {
+                interface.class == 8 && interface.subclass == 6 && interface.protocol == 0x50
+            })
+            .map(|interface| interface.number)
+            .ok_or("USB bulk-only mass-storage interface is missing")?;
+
+        self.control_no_data(device, 0x21, 0xFF, 0, u16::from(interface_number))?;
+        let max_lun = self.control_in(
+            device,
+            0xA1,
+            0xFE,
+            0,
+            u16::from(interface_number),
+            1,
+        )?;
+        let max_lun = max_lun
+            .first()
+            .copied()
+            .ok_or("USB mass-storage GET MAX LUN returned no data")?;
+        if max_lun != 0 {
+            return Err("USB mass-storage devices with multiple LUNs are not supported");
+        }
+
+        let inquiry = self.scsi_command(device, &[0x12, 0, 0, 0, 36, 0], 36, None)?;
+        if inquiry.len() < 36 {
+            return Err("USB mass-storage INQUIRY returned a short response");
+        }
+        let capacity = self.scsi_command(device, &[0x25, 0, 0, 0, 0, 0, 0, 0, 0, 0], 8, None)?;
+        if capacity.len() != 8 {
+            return Err("USB mass-storage READ CAPACITY returned a short response");
+        }
+        let last_lba = u32::from_be_bytes(capacity[0..4].try_into().unwrap());
+        let block_count = last_lba
+            .checked_add(1)
+            .ok_or("USB mass-storage capacity exceeds 32-bit LBA support")?;
+        let block_size = u32::from_be_bytes(capacity[4..8].try_into().unwrap());
+        if block_count == 0 || block_size == 0 {
+            return Err("USB mass-storage device reported invalid capacity");
+        }
+        device.mass_storage = Some(UsbMassStorageInfo {
+            slot_id: device.slot_id,
+            root_port: device.root_port,
+            block_count,
+            block_size,
+        });
+        crate::serial_print!(
+            "USB mass storage: {} blocks of {} bytes\n",
+            block_count,
+            block_size
+        );
+        Ok(())
+    }
+
+    fn scsi_command_by_index(
+        &mut self,
+        device_index: usize,
+        command: &[u8],
+        transfer_length: u32,
+        data_out: Option<&[u8]>,
+    ) -> Result<Vec<u8>, &'static str> {
+        let mut device = self.devices.swap_remove(device_index);
+        let result = self.scsi_command(&mut device, command, transfer_length, data_out);
+        self.devices.push(device);
+        result
+    }
+
+    fn scsi_command(
+        &mut self,
+        device: &mut UsbDevice,
+        command: &[u8],
+        transfer_length: u32,
+        data_out: Option<&[u8]>,
+    ) -> Result<Vec<u8>, &'static str> {
+        if command.is_empty() || command.len() > 16 {
+            return Err("SCSI command length is unsupported");
+        }
+        let mut bulk_in = None;
+        let mut bulk_out = None;
+        for endpoint in &device.active_endpoints {
+            if endpoint.class != 8 || endpoint.descriptor.attributes & 0x03 != 2 {
+                continue;
+            }
+            if endpoint.descriptor.address & 0x80 != 0 {
+                bulk_in = Some(endpoint.endpoint_id);
+            } else {
+                bulk_out = Some(endpoint.endpoint_id);
+            }
+        }
+        let bulk_in = bulk_in.ok_or("USB mass-storage bulk IN endpoint is missing")?;
+        let bulk_out = bulk_out.ok_or("USB mass-storage bulk OUT endpoint is missing")?;
+        let tag = NEXT_BOT_TAG.fetch_add(1, Ordering::Relaxed);
+
+        let mut cbw = [0u8; 31];
+        cbw[0..4].copy_from_slice(&0x4342_5355u32.to_le_bytes());
+        cbw[4..8].copy_from_slice(&tag.to_le_bytes());
+        cbw[8..12].copy_from_slice(&transfer_length.to_le_bytes());
+        cbw[12] = if transfer_length == 0 { 0 } else if data_out.is_some() { 0 } else { 0x80 };
+        cbw[13] = 0;
+        cbw[14] = command.len() as u8;
+        cbw[15..15 + command.len()].copy_from_slice(command);
+        self.bulk_transfer(device, bulk_out, Some(&cbw), cbw.len())?;
+
+        let data = if transfer_length == 0 {
+            Vec::new()
+        } else if let Some(data) = data_out {
+            if data.len() != transfer_length as usize {
+                return Err("SCSI output payload does not match the command transfer length");
+            }
+            self.bulk_transfer(device, bulk_out, Some(data), data.len())?;
+            Vec::new()
+        } else {
+            self.bulk_transfer(device, bulk_in, None, transfer_length as usize)?
+        };
+
+        let status = self.bulk_transfer(device, bulk_in, None, 13)?;
+        if status.len() != 13
+            || u32::from_le_bytes(status[0..4].try_into().unwrap()) != 0x5342_5355
+            || u32::from_le_bytes(status[4..8].try_into().unwrap()) != tag
+            || status[12] != 0
+        {
+            return Err("USB mass-storage command status reported failure");
+        }
+        Ok(data)
+    }
+
+    fn bulk_transfer(
+        &mut self,
+        device: &mut UsbDevice,
+        endpoint_id: u8,
+        output: Option<&[u8]>,
+        length: usize,
+    ) -> Result<Vec<u8>, &'static str> {
+        if length == 0 || length > 4096 || output.is_some_and(|bytes| bytes.len() != length) {
+            return Err("USB bulk transfer length is unsupported");
+        }
+        let slot_id = device.slot_id;
+        {
+            let endpoint = device
+                .active_endpoints
+                .iter_mut()
+                .find(|endpoint| endpoint.endpoint_id == endpoint_id)
+                .ok_or("USB bulk endpoint was not configured")?;
+            if endpoint.descriptor.attributes & 0x03 != 2 {
+                return Err("USB endpoint is not a bulk endpoint");
+            }
+            if endpoint.producer_index >= TRBS_PER_SEGMENT as usize - 1 {
+                let link = endpoint
+                    .ring
+                    .virtual_address()
+                    .wrapping_add((TRBS_PER_SEGMENT as usize - 1) * 16);
+                unsafe {
+                    ptr::write_volatile(
+                        link.add(12) as *mut u32,
+                        (TRB_TYPE_LINK << TRB_TYPE_SHIFT)
+                            | (1 << 1)
+                            | endpoint.producer_cycle,
+                    );
+                }
+                endpoint.producer_index = 0;
+                endpoint.producer_cycle ^= 1;
+            }
+
+            let buffer = endpoint.report_buffer.virtual_address();
+            unsafe {
+                ptr::write_bytes(buffer, 0, 4096);
+                if let Some(output) = output {
+                    ptr::copy_nonoverlapping(output.as_ptr(), buffer, length);
+                }
+            }
+            let index = endpoint.producer_index;
+            write_trb(
+                &endpoint.ring,
+                index,
+                endpoint.report_buffer.physical_address(),
+                length as u32,
+                (1 << TRB_TYPE_SHIFT) | TRB_IOC | endpoint.producer_cycle,
+            );
+            endpoint.producer_index += 1;
+        }
+        fence(Ordering::Release);
+        write_u32(
+            self.mmio_base,
+            self.doorbell_offset + usize::from(slot_id) * 4,
+            u32::from(endpoint_id),
+        );
+        let event = self.wait_for_transfer_event(slot_id, endpoint_id)?;
+        if event.completion_code != COMPLETION_SUCCESS
+        {
+            return Err("USB bulk transfer failed");
+        }
+        let actual_length = length.saturating_sub(event.residual as usize);
+        if output.is_some() && actual_length != length {
+            return Err("USB bulk OUT transfer was short");
+        }
+        let endpoint = device
+            .active_endpoints
+            .iter()
+            .find(|endpoint| endpoint.endpoint_id == endpoint_id)
+            .ok_or("USB bulk endpoint disappeared")?;
+        let mut data = alloc::vec![0; actual_length];
+        if output.is_none() {
+            unsafe {
+                ptr::copy_nonoverlapping(
+                    endpoint.report_buffer.virtual_address(),
+                    data.as_mut_ptr(),
+                    actual_length,
+                );
+            }
+        }
+        Ok(data)
+    }
+
     fn queue_interrupt_report(
         &mut self,
         device_index: usize,
@@ -537,6 +863,13 @@ impl XhciController {
             endpoint.producer_index = 0;
             endpoint.producer_cycle ^= 1;
         }
+        unsafe {
+            ptr::write_bytes(
+                endpoint.report_buffer.virtual_address(),
+                0,
+                4096,
+            );
+        }
         write_trb(
             &endpoint.ring,
             endpoint.producer_index,
@@ -559,60 +892,63 @@ impl XhciController {
 
     fn poll_hid_reports(&mut self) {
         while let Some(event) = self.pop_event() {
-            if event.event_type != TRB_TYPE_TRANSFER_EVENT {
+            self.process_transfer_event(event);
+        }
+    }
+
+    fn process_transfer_event(&mut self, event: XhciEvent) {
+        if event.event_type != TRB_TYPE_TRANSFER_EVENT {
+            return;
+        }
+        let mut matching_endpoint = None;
+        for (device_index, device) in self.devices.iter().enumerate() {
+            if device.slot_id != event.slot_id {
                 continue;
             }
-            let mut matching_endpoint = None;
-            for (device_index, device) in self.devices.iter().enumerate() {
-                if device.slot_id != event.slot_id {
-                    continue;
-                }
-                if let Some(endpoint_index) = device
-                    .active_endpoints
-                    .iter()
-                    .position(|endpoint| endpoint.endpoint_id == event.endpoint_id)
-                {
-                    matching_endpoint = Some((device_index, endpoint_index));
-                }
-                break;
+            if let Some(endpoint_index) = device
+                .active_endpoints
+                .iter()
+                .position(|endpoint| endpoint.endpoint_id == event.endpoint_id)
+            {
+                matching_endpoint = Some((device_index, endpoint_index));
             }
-            let Some((device_index, endpoint_index)) = matching_endpoint else {
-                continue;
-            };
-            let report = {
-                let endpoint =
-                    &mut self.devices[device_index].active_endpoints[endpoint_index];
-                endpoint.transfer_queued = false;
-                if event.completion_code != COMPLETION_SUCCESS {
-                    crate::serial_print!(
-                        "USB endpoint {} transfer failed with code {}\n",
-                        endpoint.endpoint_id,
-                        event.completion_code
-                    );
-                    continue;
-                }
-                let size = usize::from(endpoint.descriptor.max_packet_size).min(64);
-                let actual = size.saturating_sub(event.residual as usize);
-                let mut report = alloc::vec![0; actual];
-                unsafe {
-                    ptr::copy_nonoverlapping(
-                        endpoint.report_buffer.virtual_address(),
-                        report.as_mut_ptr(),
-                        actual,
-                    );
-                }
-                (endpoint.class, endpoint.protocol, report)
-            };
-            if report.0 == 3 {
-                if report.2.len() >= 3 && report.1 == 2 {
-                    crate::mouse::handle_usb_boot_report(&report.2);
-                } else if report.2.len() >= 8 && report.1 == 1 {
-                    crate::keyboard::handle_usb_boot_report(&report.2);
-                }
+            break;
+        }
+        let Some((device_index, endpoint_index)) = matching_endpoint else {
+            return;
+        };
+        let report = {
+            let endpoint = &mut self.devices[device_index].active_endpoints[endpoint_index];
+            endpoint.transfer_queued = false;
+            if event.completion_code != COMPLETION_SUCCESS {
+                crate::serial_print!(
+                    "USB endpoint {} transfer failed with code {}\n",
+                    endpoint.endpoint_id,
+                    event.completion_code
+                );
+                return;
             }
-            if let Err(error) = self.queue_interrupt_report(device_index, endpoint_index) {
-                crate::serial_print!("USB HID report resubmit failed: {}\n", error);
+            let size = usize::from(endpoint.descriptor.max_packet_size).min(64);
+            let actual = size.saturating_sub(event.residual as usize);
+            let mut report = alloc::vec![0; actual];
+            unsafe {
+                ptr::copy_nonoverlapping(
+                    endpoint.report_buffer.virtual_address(),
+                    report.as_mut_ptr(),
+                    actual,
+                );
             }
+            (endpoint.class, endpoint.protocol, report)
+        };
+        if report.0 == 3 {
+            if report.2.len() >= 3 && report.1 == 2 {
+                crate::mouse::handle_usb_boot_report(&report.2);
+            } else if report.2.len() >= 8 && report.1 == 1 {
+                crate::keyboard::handle_usb_boot_report(&report.2);
+            }
+        }
+        if let Err(error) = self.queue_interrupt_report(device_index, endpoint_index) {
+            crate::serial_print!("USB HID report resubmit failed: {}\n", error);
         }
     }
 
@@ -811,6 +1147,27 @@ impl XhciController {
             }
         }
         Err("timed out waiting for an xHCI event")
+    }
+
+    fn wait_for_transfer_event(
+        &mut self,
+        slot_id: u8,
+        endpoint_id: u8,
+    ) -> Result<XhciEvent, &'static str> {
+        for _ in 0..10_000_000 {
+            if let Some(event) = self.pop_event() {
+                if event.event_type == TRB_TYPE_TRANSFER_EVENT
+                    && event.slot_id == slot_id
+                    && event.endpoint_id == endpoint_id
+                {
+                    return Ok(event);
+                }
+                self.process_transfer_event(event);
+            } else {
+                core::hint::spin_loop();
+            }
+        }
+        Err("timed out waiting for an xHCI transfer event")
     }
 
     fn pop_event(&mut self) -> Option<XhciEvent> {
