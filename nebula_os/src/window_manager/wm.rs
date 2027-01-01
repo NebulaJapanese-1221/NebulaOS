@@ -520,6 +520,7 @@ pub fn gui(framebuffer: &mut Framebuffer) -> ! {
 
     loop {
         hlt();
+        crate::xhci::poll_input();
 
         let current_mouse = mouse::snapshot();
         let mut needs_redraw = current_mouse != previous_mouse;

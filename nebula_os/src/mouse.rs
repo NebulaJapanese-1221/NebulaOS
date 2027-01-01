@@ -70,6 +70,17 @@ pub fn snapshot() -> MouseSnapshot {
     })
 }
 
+pub fn handle_usb_boot_report(report: &[u8]) {
+    if report.len() < 3 {
+        return;
+    }
+    let mut state = MOUSE_STATE.lock();
+    apply_packet(
+        &mut state,
+        [0x08 | (report[0] & 0x07), report[1], report[2]],
+    );
+}
+
 fn controller_command(command: u8) -> Result<(), &'static str> {
     wait_for_input()?;
     unsafe {
