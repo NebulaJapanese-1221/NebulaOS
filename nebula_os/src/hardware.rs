@@ -140,11 +140,16 @@ pub fn inventory() -> Option<HardwareInventory> {
 
 impl LocalApic {
     fn initialize(base: u64) -> Result<Self, &'static str> {
-        if base == 0 || base % 4096 != 0 || base + 4096 > MAX_MAPPED_PHYSICAL_ADDRESS {
+        if base == 0
+            || base % 4096 != 0
+            || base
+                .checked_add(4096)
+                .map_or(true, |end| end > MAX_MAPPED_PHYSICAL_ADDRESS)
+        {
             return Err("local APIC address is outside the mapped physical range");
         }
 
-        let apic_feature = unsafe { core::arch::x86_64::__cpuid(1).edx & (1 << 9) != 0 };
+        let apic_feature = core::arch::x86_64::__cpuid(1).edx & (1 << 9) != 0;
         if !apic_feature {
             return Err("processor does not advertise local APIC support");
         }
@@ -177,6 +182,10 @@ impl LocalApic {
 
         let apic = Self { base };
         apic.write_register(0x80, 0);
+        apic.write_register(0x320, 1 << 16);
+        apic.write_register(0x350, 1 << 16);
+        apic.write_register(0x360, 1 << 16);
+        apic.write_register(0x370, 1 << 16);
         let spurious_vector = (apic.read_register(0xF0) & !0xFF) | 0xFF | (1 << 8);
         apic.write_register(0xF0, spurious_vector);
         Ok(apic)

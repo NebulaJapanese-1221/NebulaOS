@@ -110,6 +110,8 @@ pub extern "x86-interrupt" fn irq0_handler(_stack_frame: InterruptStackFrame) {
     handler();
 }
 
+pub extern "x86-interrupt" fn apic_spurious_handler(_stack_frame: InterruptStackFrame) {}
+
 // Exceptions without error codes
 macro_rules! exception_no_error {
     ($handler:ident, $num:expr, $name:expr) => {
@@ -226,6 +228,7 @@ lazy_static! {
                 .set_handler_addr(crate::scheduler::syscall_entry_address())
                 .set_privilege_level(PrivilegeLevel::Ring3);
         }
+        idt[0xFF].set_handler_fn(apic_spurious_handler);
 
         idt
     };
@@ -295,38 +298,38 @@ pub fn clear_irq_mask(irq: u8) {
         let value = port.read() & !(1 << if irq < 8 { irq } else { irq - 8 });
         port.write(value);
     }
+}
 
-    #[cfg(test)]
-    mod tests {
-        use super::InputQueue;
+#[cfg(test)]
+mod tests {
+    use super::InputQueue;
 
-        #[test]
-        fn input_queue_preserves_order_across_wraparound() {
-            let mut queue = InputQueue::new();
-            for byte in 0..128 {
-                queue.push_back(byte).unwrap();
-            }
-            for byte in 0..64 {
-                assert_eq!(queue.pop_front(), Some(byte));
-            }
-            for byte in 128..192 {
-                queue.push_back(byte).unwrap();
-            }
-            for byte in 64..192 {
-                assert_eq!(queue.pop_front(), Some(byte));
-            }
-            assert_eq!(queue.pop_front(), None);
+    #[test]
+    fn input_queue_preserves_order_across_wraparound() {
+        let mut queue = InputQueue::new();
+        for byte in 0..128 {
+            queue.push_back(byte).unwrap();
         }
-
-        #[test]
-        fn input_queue_reports_full_without_overwriting_pending_input() {
-            let mut queue = InputQueue::new();
-            for byte in 0..128 {
-                queue.push_back(byte).unwrap();
-            }
-            assert!(queue.push_back(0xFF).is_err());
-            assert_eq!(queue.pop_front(), Some(0));
+        for byte in 0..64 {
+            assert_eq!(queue.pop_front(), Some(byte));
         }
+        for byte in 128..192 {
+            queue.push_back(byte).unwrap();
+        }
+        for byte in 64..192 {
+            assert_eq!(queue.pop_front(), Some(byte));
+        }
+        assert_eq!(queue.pop_front(), None);
+    }
+
+    #[test]
+    fn input_queue_reports_full_without_overwriting_pending_input() {
+        let mut queue = InputQueue::new();
+        for byte in 0..128 {
+            queue.push_back(byte).unwrap();
+        }
+        assert!(queue.push_back(0xFF).is_err());
+        assert_eq!(queue.pop_front(), Some(0));
     }
 }
 

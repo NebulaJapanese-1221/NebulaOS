@@ -11,8 +11,8 @@ use crate::memory::UserAddressSpace;
 const KERNEL_STACK_SIZE: usize = 32 * 1024;
 const PIT_FREQUENCY: u32 = 100;
 const PIT_INPUT_FREQUENCY: u32 = 1_193_182;
-const SYS_YIELD: u64 = 1;
-const SYS_EXIT: u64 = 2;
+pub const SYS_YIELD: u64 = 1;
+pub const SYS_EXIT: u64 = 2;
 
 global_asm!(
     ".global nebula_context_switch",
@@ -159,14 +159,16 @@ pub fn init() -> Result<(), &'static str> {
 }
 
 pub fn syscall_entry_address() -> VirtAddr {
-    VirtAddr::new(nebula_syscall_entry as usize as u64)
+    VirtAddr::new(nebula_syscall_entry as *const () as usize as u64)
 }
 
 pub fn spawn_kernel_task(entry: fn() -> !) -> Result<usize, &'static str> {
-    let root_frame = SCHEDULER
-        .lock()
-        .kernel_root
-        .ok_or("scheduler is not initialized")?;
+    let root_frame = x86_64::instructions::interrupts::without_interrupts(|| {
+        SCHEDULER
+            .lock()
+            .kernel_root
+            .ok_or("scheduler is not initialized")
+    })?;
     add_task(TaskKind::Kernel(entry), root_frame)
 }
 
@@ -198,7 +200,9 @@ fn add_task(
     unsafe {
         let words = initial_stack as *mut usize;
         core::ptr::write_bytes(words, 0, 8);
-        words.add(6).write(task_bootstrap as usize);
+        words
+            .add(6)
+            .write(task_bootstrap as *const () as usize);
     }
 
     x86_64::instructions::interrupts::without_interrupts(|| {
@@ -247,19 +251,26 @@ fn schedule() {
                     Some(index) => scheduler.tasks[index].stack_pointer,
                     None => scheduler.bootstrap_stack,
                 };
+                let next_kernel_stack = next.map(|index| {
+                    let stack = &scheduler.tasks[index].stack;
+                    VirtAddr::new(((stack.as_ptr() as usize + stack.len()) & !0xF) as u64)
+                });
                 let next_root = next
                     .map(|index| scheduler.tasks[index].root_frame)
                     .unwrap_or(kernel_root);
                 scheduler.current = next;
-                Some((old_stack, next_stack, next_root))
+                Some((old_stack, next_stack, next_root, next_kernel_stack))
             } else {
                 None
             }
         }
     };
 
-    if let Some((old_stack, next_stack, next_root)) = transition {
+    if let Some((old_stack, next_stack, next_root, next_kernel_stack)) = transition {
         unsafe {
+            if let Some(kernel_stack) = next_kernel_stack {
+                crate::gdt::set_kernel_stack(kernel_stack);
+            }
             x86_64::registers::control::Cr3::write(
                 next_root,
                 x86_64::registers::control::Cr3Flags::empty(),
@@ -312,9 +323,7 @@ unsafe fn enter_user_mode(entry: VirtAddr, stack: VirtAddr) -> ! {
             "push {user_data}",
             "push {user_stack}",
             "pushfq",
-            "pop rax",
-            "or rax, 0x200",
-            "push rax",
+            "or qword ptr [rsp], 0x200",
             "push {user_code}",
             "push {user_entry}",
             "iretq",
@@ -322,7 +331,6 @@ unsafe fn enter_user_mode(entry: VirtAddr, stack: VirtAddr) -> ! {
             user_stack = in(reg) stack.as_u64(),
             user_code = in(reg) user_code,
             user_entry = in(reg) entry.as_u64(),
-            out("rax") _,
             options(noreturn),
         );
     }

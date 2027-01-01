@@ -4,23 +4,6 @@
 **NebulaOS** is an operating system written from scratch in Rust by NebulaJapanese-1221. It is capable of running on 64-bit x86 computers with GRUB and has been tested in QEMU as a virtual machine emulator.
 It is a fork of ParvaOS by Francesco Giannice
 
-## Features
-
-- x86 CPU support (64 bit)
-- GRUB-provided RGB framebuffer desktop
-- Serial output
-- CPU exceptions management
-- Paging
-- Heap allocation
-- Basic shell
-- Time management (PIT-based system)
-- Driver ATA PIO Mode (Programmed Input/Output)
-- Custom File System ([NebulaFS](doc/NebulaFS.md))
-- Ability to save files on disk
-- Framebuffer-rendered desktop with wallpaper, app icons, Start menu, and Settings
-- Movable windows with minimize, maximize, and close controls
-- PS/2 mouse pointer, keyboard navigation, and double-buffered rendering
-
 ## Documentation
 
 Documentation is available in [doc](doc/Commands.md)/ folder

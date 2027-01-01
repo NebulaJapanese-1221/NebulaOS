@@ -8,12 +8,15 @@ pub const DOUBLE_FAULT_IST_INDEX: u16 = 0;
 
 struct TssCell(UnsafeCell<TaskStateSegment>);
 
+// The TSS is updated only with interrupts disabled on the single supported CPU.
 unsafe impl Sync for TssCell {}
 
 static TSS: TssCell = TssCell(UnsafeCell::new(TaskStateSegment::new()));
 
 const INTERRUPT_STACK_SIZE: usize = 4096 * 5;
-static mut INTERRUPT_STACK: [u8; INTERRUPT_STACK_SIZE] = [0; INTERRUPT_STACK_SIZE];
+#[repr(align(16))]
+struct InterruptStack([u8; INTERRUPT_STACK_SIZE]);
+static mut INTERRUPT_STACK: InterruptStack = InterruptStack([0; INTERRUPT_STACK_SIZE]);
 
 lazy_static! {
     static ref GDT: (GlobalDescriptorTable, Selectors) = {
@@ -56,7 +59,7 @@ pub fn init() {
     use x86_64::instructions::segmentation::{CS, DS, ES, FS, GS, SS, Segment};
 
     unsafe {
-        let stack_start = core::ptr::addr_of_mut!(INTERRUPT_STACK).cast::<u8>();
+        let stack_start = core::ptr::addr_of_mut!(INTERRUPT_STACK.0).cast::<u8>();
         let stack_end = VirtAddr::from_ptr(stack_start) + INTERRUPT_STACK_SIZE;
         (*TSS.0.get()).interrupt_stack_table[DOUBLE_FAULT_IST_INDEX as usize] = stack_end;
     }

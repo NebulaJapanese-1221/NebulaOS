@@ -155,13 +155,19 @@ pub fn init(boot_info_address: u64) -> Result<(), &'static str> {
         static _kernel_start: u8;
         static _kernel_end: u8;
     }
-    let kernel_start = unsafe { core::ptr::addr_of!(_kernel_start) as u64 };
-    let kernel_end = unsafe { core::ptr::addr_of!(_kernel_end) as u64 };
+    let kernel_start = core::ptr::addr_of!(_kernel_start) as u64;
+    let kernel_end = core::ptr::addr_of!(_kernel_end) as u64;
     allocator.reserve(kernel_start, kernel_end);
 
     let boot_info_start = boot_info.start_address() as u64;
     let boot_info_end = boot_info.end_address() as u64;
     allocator.reserve(boot_info_start, boot_info_end);
+    for module in boot_info.module_tags() {
+        allocator.reserve(
+            u64::from(module.start_address()),
+            u64::from(module.end_address()),
+        );
+    }
 
     if let Some(framebuffer_tag) = boot_info.framebuffer_tag() {
         let framebuffer_tag =
@@ -203,11 +209,13 @@ pub fn deallocate_frame(frame: PhysFrame<Size4KiB>) -> Result<(), &'static str> 
 }
 
 pub fn free_frame_count() -> Result<usize, &'static str> {
-    FRAME_ALLOCATOR
-        .lock()
-        .as_ref()
-        .map(|allocator| allocator.free_count)
-        .ok_or("physical memory manager is not initialized")
+    x86_64::instructions::interrupts::without_interrupts(|| {
+        FRAME_ALLOCATOR
+            .lock()
+            .as_ref()
+            .map(|allocator| allocator.free_count)
+            .ok_or("physical memory manager is not initialized")
+    })
 }
 
 pub fn create_user_address_space(code: &[u8]) -> Result<UserAddressSpace, &'static str> {
@@ -298,7 +306,7 @@ pub unsafe fn map_page(
     frame: PhysFrame<Size4KiB>,
     flags: PageTableFlags,
 ) -> Result<(), x86_64::structures::paging::mapper::MapToError<Size4KiB>> {
-    let mut mapper = unsafe { mapper(VirtAddr::new(PHYSICAL_MEMORY_OFFSET)) };
+    let mapper = unsafe { mapper(VirtAddr::new(PHYSICAL_MEMORY_OFFSET)) };
     let mut frame_allocator = PageTableFrameAllocator;
     unsafe {
         mapper
