@@ -4,6 +4,7 @@ use spin::Mutex;
 use x86_64::instructions::interrupts;
 use x86_64::instructions::port::Port;
 use x86_64::structures::idt::{InterruptDescriptorTable, InterruptStackFrame, PageFaultErrorCode};
+use x86_64::PrivilegeLevel;
 
 pub const PIC_1_OFFSET: u8 = 32;
 pub const PIC_2_OFFSET: u8 = PIC_1_OFFSET + 8;
@@ -80,7 +81,6 @@ macro_rules! irq_handler {
     };
 }
 
-irq_handler!(irq0_handler, 0);
 irq_handler!(irq1_handler, 1);
 irq_handler!(irq2_handler, 2);
 irq_handler!(irq3_handler, 3);
@@ -96,6 +96,15 @@ irq_handler!(irq12_handler, 12);
 irq_handler!(irq13_handler, 13);
 irq_handler!(irq14_handler, 14);
 irq_handler!(irq15_handler, 15);
+
+pub extern "x86-interrupt" fn irq0_handler(_stack_frame: InterruptStackFrame) {
+    let handler = {
+        let handlers = IRQ_HANDLERS.lock();
+        handlers[0]
+    };
+    send_eoi(0);
+    handler();
+}
 
 // Exceptions without error codes
 macro_rules! exception_no_error {
@@ -208,6 +217,11 @@ lazy_static! {
         idt[interrupt_index(13) as usize].set_handler_fn(irq13_handler);
         idt[interrupt_index(14) as usize].set_handler_fn(irq14_handler);
         idt[interrupt_index(15) as usize].set_handler_fn(irq15_handler);
+        unsafe {
+            idt[0x80]
+                .set_handler_addr(crate::scheduler::syscall_entry_address())
+                .set_privilege_level(PrivilegeLevel::Ring3);
+        }
 
         idt
     };

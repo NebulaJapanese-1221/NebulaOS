@@ -17,6 +17,7 @@ pub mod window_manager;
 pub mod apps;
 pub mod nebula_fs;
 pub mod process;
+pub mod scheduler;
 pub mod time;
 pub mod ata;
 pub mod keyboard;
@@ -69,6 +70,8 @@ pub extern "C" fn kernel_main(boot_info_ptr: u64) -> ! {
     if let Err(error) = mouse::init(framebuffer.width(), framebuffer.height()) {
         serial_print!("PS/2 mouse initialization failed: {}\n", error);
     }
+    scheduler::init()
+        .unwrap_or_else(|error| panic!("Scheduler initialization failed: {}", error));
 
     serial_print!(
         "NebulaOS graphical desktop: {}x{}x{} framebuffer\n",
