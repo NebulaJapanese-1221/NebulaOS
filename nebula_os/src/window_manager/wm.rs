@@ -1,4 +1,5 @@
 use alloc::{string::String, vec::Vec};
+use crate::apps::settings::{self, SettingAction, SettingsCategory};
 use crate::graphics::{AppIcon, Framebuffer};
 use crate::mouse::{self, MouseSnapshot};
 use x86_64::instructions::hlt;
@@ -456,6 +457,9 @@ impl Desktop {
 struct DesktopPreferences {
     aurora_wallpaper: bool,
     cursor_visible: bool,
+    settings_category: SettingsCategory,
+    settings_scroll: usize,
+    settings_scroll_drag: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -484,6 +488,9 @@ pub fn gui(framebuffer: &mut Framebuffer) -> ! {
     let mut preferences = DesktopPreferences {
         aurora_wallpaper: false,
         cursor_visible: true,
+        settings_category: SettingsCategory::Overview,
+        settings_scroll: 0,
+        settings_scroll_drag: false,
     };
     let mut menu_open = false;
     let mut previous_mouse = mouse::snapshot();
@@ -594,6 +601,7 @@ fn handle_mouse(
     let left_was_down = previous.buttons & 1 != 0;
     let left_is_down = current.buttons & 1 != 0;
     if left_is_down && !left_was_down {
+        preferences.settings_scroll_drag = false;
         let column = (current.x * BUFFER_WIDTH / screen_width).min(BUFFER_WIDTH - 1);
         let row = (current.y * BUFFER_HEIGHT / screen_height).min(BUFFER_HEIGHT - 1);
         if row == BUFFER_HEIGHT - 1 {
@@ -638,15 +646,40 @@ fn handle_mouse(
             let index = wm.focus_index();
             let window = wm.window_mut(index).unwrap();
             if window.name == "Settings" && row > window.y_pos {
-                match row - window.y_pos - 1 {
-                    1 => preferences.aurora_wallpaper = !preferences.aurora_wallpaper,
-                    2 => preferences.cursor_visible = !preferences.cursor_visible,
-                    _ => {}
+                let content_row = row - window.y_pos - 1;
+                let local_column = column - window.x_pos;
+                if local_column < settings::SIDEBAR_WIDTH {
+                    if let Some(category) = settings::category_for_sidebar_row(content_row) {
+                        preferences.settings_category = category;
+                        preferences.settings_scroll = 0;
+                    }
+                } else if local_column == window.width.saturating_sub(2)
+                    && settings::max_scroll(window, preferences.settings_category) > 0
+                    && settings::is_scrollbar_row(window, content_row)
+                {
+                    preferences.settings_scroll = settings::scroll_from_track_row(
+                        window,
+                        preferences.settings_category,
+                        content_row,
+                    );
+                    preferences.settings_scroll_drag = true;
+                } else if local_column > settings::SIDEBAR_WIDTH
+                    && settings::is_scrollbar_row(window, content_row)
+                {
+                    if let Some(action) = settings::setting_for_content_row(
+                        preferences.settings_category,
+                        preferences.settings_scroll,
+                        content_row.saturating_sub(settings::VIEWPORT_START),
+                    ) {
+                        apply_settings_action(action, preferences);
+                    }
                 }
                 crate::apps::settings::refresh(
                     window,
                     preferences.aurora_wallpaper,
                     preferences.cursor_visible,
+                    preferences.settings_category,
+                    preferences.settings_scroll,
                 );
             }
             let local_x = column - window.x_pos;
@@ -676,7 +709,31 @@ fn handle_mouse(
             }
         }
     } else if left_is_down {
-        if let Some(start) = dragging {
+        if preferences.settings_scroll_drag {
+            let settings_index = wm
+                .windows()
+                .iter()
+                .position(|window| window.name == "Settings" && window.is_open);
+            if let Some(index) = settings_index {
+                if let Some(window) = wm.window_mut(index) {
+                    let row = (current.y * BUFFER_HEIGHT / screen_height)
+                        .min(BUFFER_HEIGHT - 1);
+                    let content_row = row.saturating_sub(window.y_pos + 1);
+                    preferences.settings_scroll = settings::scroll_from_track_row(
+                        window,
+                        preferences.settings_category,
+                        content_row,
+                    );
+                    settings::refresh(
+                        window,
+                        preferences.aurora_wallpaper,
+                        preferences.cursor_visible,
+                        preferences.settings_category,
+                        preferences.settings_scroll,
+                    );
+                }
+            }
+        } else if let Some(start) = dragging {
             let dx = (current.x as isize - start.mouse_x as isize) * BUFFER_WIDTH as isize
                 / screen_width as isize;
             let dy = (current.y as isize - start.mouse_y as isize) * BUFFER_HEIGHT as isize
@@ -689,22 +746,54 @@ fn handle_mouse(
         }
     } else {
         *dragging = None;
+        preferences.settings_scroll_drag = false;
     }
 }
 
 fn handle_input(window: &mut Window, ch: u8, preferences: &mut DesktopPreferences) {
     if window.name == "Settings" {
         match ch {
-            b'1' => preferences.aurora_wallpaper = !preferences.aurora_wallpaper,
-            b'2' => preferences.cursor_visible = !preferences.cursor_visible,
+            b'[' | b'<' => {
+                preferences.settings_category =
+                    settings::next_category(preferences.settings_category, -1);
+                preferences.settings_scroll = 0;
+            }
+            b']' | b'>' => {
+                preferences.settings_category =
+                    settings::next_category(preferences.settings_category, 1);
+                preferences.settings_scroll = 0;
+            }
+            b'^' => preferences.settings_scroll =
+                preferences.settings_scroll.saturating_sub(1),
+            b'v' => {
+                preferences.settings_scroll = preferences
+                    .settings_scroll
+                    .saturating_add(1)
+                    .min(settings::max_scroll(window, preferences.settings_category));
+            }
+            b'1' => apply_settings_action(SettingAction::ToggleWallpaper, preferences),
+            b'2' => apply_settings_action(SettingAction::ToggleCursor, preferences),
             _ => return,
         }
         crate::apps::settings::refresh(
             window,
             preferences.aurora_wallpaper,
             preferences.cursor_visible,
+            preferences.settings_category,
+            preferences.settings_scroll,
         );
         return;
+    }
+
+    fn apply_settings_action(action: SettingAction, preferences: &mut DesktopPreferences) {
+        match action {
+            SettingAction::ToggleWallpaper => {
+                preferences.aurora_wallpaper = !preferences.aurora_wallpaper;
+            }
+            SettingAction::ToggleCursor => {
+                preferences.cursor_visible = !preferences.cursor_visible;
+            }
+        }
     }
 
     if window.move_mode {

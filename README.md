@@ -4,6 +4,19 @@
 **NebulaOS** is an operating system written from scratch in Rust by NebulaJapanese-1221. It is capable of running on 64-bit x86 computers with GRUB and has been tested in QEMU as a virtual machine emulator.
 It is a fork of ParvaOS by Francesco Giannice
 
+## Features
+
+- GRUB/Multiboot2 RGB framebuffer desktop with a Start menu, app icons, and double-buffered rendering
+- Settings sidebar with Overview, Display, Input, and About pages and a draggable scrollbar
+- IRQ-safe PS/2 input queues and mouse-state snapshots
+- Multiboot2-backed physical frame allocation with reserved kernel and boot memory
+- PIT-driven round-robin task scheduling, ring-3 program address spaces, and `int 0x80` yield/exit calls
+- ACPI/MADT and PCI discovery with local APIC and PCI driver interfaces
+
+The current interrupt routing remains on the legacy PIC while the APIC
+interfaces are brought online. x2APIC and physical memory above 4 GiB are not
+supported yet.
+
 ## Documentation
 
 Documentation is available in [doc](doc/Commands.md)/ folder

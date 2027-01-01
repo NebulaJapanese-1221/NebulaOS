@@ -306,7 +306,7 @@ pub unsafe fn map_page(
     frame: PhysFrame<Size4KiB>,
     flags: PageTableFlags,
 ) -> Result<(), x86_64::structures::paging::mapper::MapToError<Size4KiB>> {
-    let mapper = unsafe { mapper(VirtAddr::new(PHYSICAL_MEMORY_OFFSET)) };
+    let mut mapper = unsafe { mapper(VirtAddr::new(PHYSICAL_MEMORY_OFFSET)) };
     let mut frame_allocator = PageTableFrameAllocator;
     unsafe {
         mapper
@@ -321,7 +321,7 @@ pub fn phys_to_virt(addr: PhysAddr) -> VirtAddr {
 }
 
 pub fn virt_to_phys(addr: VirtAddr) -> Option<PhysAddr> {
-    let mut mapper = unsafe { mapper(VirtAddr::new(PHYSICAL_MEMORY_OFFSET)) };
+    let mapper = unsafe { mapper(VirtAddr::new(PHYSICAL_MEMORY_OFFSET)) };
     let page = Page::<Size4KiB>::containing_address(addr);
     mapper
         .translate_page(page)
