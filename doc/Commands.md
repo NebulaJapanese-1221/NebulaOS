@@ -6,7 +6,6 @@
 |   crfile <filename>         | to create a file with a given name                         |
 |   edit <filename> <content> | to edit (for now overwrite) the content of a file          |
 |   help                      | for help about all commands available                      |
-|   install                   | to format the disk with NebulaFS (the official file system) |
 |   list                      | to have a list of all files and folders                    |
 |   neofetch                  | to flex that you use NebulaOS btw!                          |
 |   read <filename>           | to read the text content of a file                         |
