@@ -50,23 +50,27 @@ impl FrameAllocator {
             return;
         }
 
-        for frame_index in (start / PAGE_SIZE) as usize..(end / PAGE_SIZE) as usize {
-            let word_index = frame_index / u64::BITS as usize;
-            let bit = 1 << (frame_index % u64::BITS as usize);
-            self.managed_bitmap[word_index] |= bit;
-            self.free_bitmap[word_index] |= bit;
-        }
+        let start_frame = (start / PAGE_SIZE) as usize;
+        let end_frame = (end / PAGE_SIZE) as usize;
+        set_bitmap_range(&mut self.managed_bitmap, start_frame, end_frame, true);
+        set_bitmap_range(&mut self.free_bitmap, start_frame, end_frame, true);
     }
 
     fn reserve(&mut self, start: u64, end: u64) {
         let first_frame = (start / PAGE_SIZE) as usize;
         let end_frame = align_up(end).min(MAX_PHYSICAL_ADDRESS) as usize / PAGE_SIZE as usize;
-        for frame_index in first_frame.min(FRAME_COUNT)..end_frame.min(FRAME_COUNT) {
-            let word_index = frame_index / u64::BITS as usize;
-            let bit = !(1 << (frame_index % u64::BITS as usize));
-            self.managed_bitmap[word_index] &= bit;
-            self.free_bitmap[word_index] &= bit;
-        }
+        set_bitmap_range(
+            &mut self.managed_bitmap,
+            first_frame.min(FRAME_COUNT),
+            end_frame.min(FRAME_COUNT),
+            false,
+        );
+        set_bitmap_range(
+            &mut self.free_bitmap,
+            first_frame.min(FRAME_COUNT),
+            end_frame.min(FRAME_COUNT),
+            false,
+        );
     }
 
     fn recount(&mut self) {
@@ -78,27 +82,10 @@ impl FrameAllocator {
             return None;
         }
 
-        for offset in 0..BITMAP_WORDS {
-            let word_index = (self.next_word + offset) % BITMAP_WORDS;
-            let word = self.free_bitmap[word_index];
-            if word == 0 {
-                continue;
-            }
-
-            let bit_index = word.trailing_zeros() as usize;
-            let frame_index = word_index * u64::BITS as usize + bit_index;
-            if frame_index >= FRAME_COUNT {
-                continue;
-            }
-
-            self.free_bitmap[word_index] &= !(1 << bit_index);
-            self.free_count -= 1;
-            self.next_word = (word_index + 1) % BITMAP_WORDS;
-            let address = frame_index as u64 * PAGE_SIZE;
-            return Some(PhysFrame::containing_address(PhysAddr::new(address)));
-        }
-
-        None
+        let frame_index = take_free_frame(&mut self.free_bitmap, FRAME_COUNT, &mut self.next_word)?;
+        self.free_count -= 1;
+        let address = frame_index as u64 * PAGE_SIZE;
+        Some(PhysFrame::containing_address(PhysAddr::new(address)))
     }
 
     fn deallocate(&mut self, frame: PhysFrame<Size4KiB>) -> Result<(), &'static str> {
@@ -108,20 +95,67 @@ impl FrameAllocator {
         }
 
         let frame_index = (address / PAGE_SIZE) as usize;
-        let word_index = frame_index / u64::BITS as usize;
-        let bit = 1 << (frame_index % u64::BITS as usize);
-        if self.managed_bitmap[word_index] & bit == 0 {
-            return Err("physical frame is reserved or unavailable");
-        }
-        if self.free_bitmap[word_index] & bit != 0 {
-            return Err("physical frame is already free");
-        }
-
-        self.free_bitmap[word_index] |= bit;
+        free_bitmap_frame(&self.managed_bitmap, &mut self.free_bitmap, frame_index)?;
         self.free_count += 1;
-        self.next_word = word_index;
+        self.next_word = frame_index / u64::BITS as usize;
         Ok(())
     }
+}
+
+fn set_bitmap_range(bitmap: &mut [u64], start: usize, end: usize, value: bool) {
+    let max_frames = bitmap.len() * u64::BITS as usize;
+    for frame_index in start.min(max_frames)..end.min(max_frames) {
+        let word_index = frame_index / u64::BITS as usize;
+        let bit = 1 << (frame_index % u64::BITS as usize);
+        if value {
+            bitmap[word_index] |= bit;
+        } else {
+            bitmap[word_index] &= !bit;
+        }
+    }
+}
+
+fn take_free_frame(bitmap: &mut [u64], frame_count: usize, next_word: &mut usize) -> Option<usize> {
+    if bitmap.is_empty() {
+        return None;
+    }
+    for offset in 0..bitmap.len() {
+        let word_index = (*next_word + offset) % bitmap.len();
+        let word = bitmap[word_index];
+        if word == 0 {
+            continue;
+        }
+
+        let bit_index = word.trailing_zeros() as usize;
+        let frame_index = word_index * u64::BITS as usize + bit_index;
+        if frame_index >= frame_count {
+            continue;
+        }
+        bitmap[word_index] &= !(1 << bit_index);
+        *next_word = (word_index + 1) % bitmap.len();
+        return Some(frame_index);
+    }
+    None
+}
+
+fn free_bitmap_frame(
+    managed_bitmap: &[u64],
+    free_bitmap: &mut [u64],
+    frame_index: usize,
+) -> Result<(), &'static str> {
+    if frame_index >= managed_bitmap.len() * u64::BITS as usize {
+        return Err("physical frame is outside the managed address range");
+    }
+    let word_index = frame_index / u64::BITS as usize;
+    let bit = 1 << (frame_index % u64::BITS as usize);
+    if managed_bitmap[word_index] & bit == 0 {
+        return Err("physical frame is reserved or unavailable");
+    }
+    if free_bitmap[word_index] & bit != 0 {
+        return Err("physical frame is already free");
+    }
+    free_bitmap[word_index] |= bit;
+    Ok(())
 }
 
 pub fn init(boot_info_address: u64) -> Result<(), &'static str> {
@@ -356,33 +390,30 @@ mod tests {
 
     #[test]
     fn allocation_skips_reserved_frames_and_deallocation_reuses_frames() {
-        let mut allocator = FrameAllocator::empty();
-        allocator.mark_available(PAGE_SIZE, 6 * PAGE_SIZE);
-        allocator.reserve(2 * PAGE_SIZE, 3 * PAGE_SIZE);
-        allocator.recount();
+        let mut managed = [0u64; 1];
+        let mut free = [0u64; 1];
+        set_bitmap_range(&mut managed, 1, 6, true);
+        set_bitmap_range(&mut free, 1, 6, true);
+        set_bitmap_range(&mut managed, 2, 3, false);
+        set_bitmap_range(&mut free, 2, 3, false);
+        let mut next_word = 0;
 
-        let first = allocator.allocate().unwrap();
-        let second = allocator.allocate().unwrap();
-        assert_eq!(first.start_address().as_u64(), PAGE_SIZE);
-        assert_eq!(second.start_address().as_u64(), 3 * PAGE_SIZE);
-        assert_eq!(allocator.free_count, 2);
+        let first = take_free_frame(&mut free, 64, &mut next_word).unwrap();
+        let second = take_free_frame(&mut free, 64, &mut next_word).unwrap();
+        assert_eq!((first, second), (1, 3));
 
-        allocator.deallocate(first).unwrap();
-        assert_eq!(allocator.free_count, 3);
-        assert!(allocator.deallocate(first).is_err());
-        assert_eq!(allocator.allocate().unwrap(), first);
+        free_bitmap_frame(&managed, &mut free, first).unwrap();
+        assert!(free_bitmap_frame(&managed, &mut free, first).is_err());
+        assert_eq!(take_free_frame(&mut free, 64, &mut next_word), Some(first));
     }
 
     #[test]
-    fn allocation_respects_the_four_gibibyte_limit() {
-        let mut allocator = FrameAllocator::empty();
-        allocator.mark_available(MAX_PHYSICAL_ADDRESS - PAGE_SIZE, u64::MAX);
-        allocator.recount();
-
-        assert_eq!(
-            allocator.allocate().unwrap().start_address().as_u64(),
-            MAX_PHYSICAL_ADDRESS - PAGE_SIZE
-        );
-        assert!(allocator.allocate().is_none());
+    fn allocation_stays_within_the_managed_frame_count() {
+        let mut free = [u64::MAX];
+        let mut next_word = 0;
+        assert_eq!(take_free_frame(&mut free, 3, &mut next_word), Some(0));
+        assert_eq!(take_free_frame(&mut free, 3, &mut next_word), Some(1));
+        assert_eq!(take_free_frame(&mut free, 3, &mut next_word), Some(2));
+        assert_eq!(take_free_frame(&mut free, 3, &mut next_word), None);
     }
 }

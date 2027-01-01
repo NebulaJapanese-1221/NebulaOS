@@ -750,6 +750,17 @@ fn handle_mouse(
     }
 }
 
+fn apply_settings_action(action: SettingAction, preferences: &mut DesktopPreferences) {
+    match action {
+        SettingAction::ToggleWallpaper => {
+            preferences.aurora_wallpaper = !preferences.aurora_wallpaper;
+        }
+        SettingAction::ToggleCursor => {
+            preferences.cursor_visible = !preferences.cursor_visible;
+        }
+    }
+}
+
 fn handle_input(window: &mut Window, ch: u8, preferences: &mut DesktopPreferences) {
     if window.name == "Settings" {
         match ch {
@@ -783,17 +794,6 @@ fn handle_input(window: &mut Window, ch: u8, preferences: &mut DesktopPreference
             preferences.settings_scroll,
         );
         return;
-    }
-
-    fn apply_settings_action(action: SettingAction, preferences: &mut DesktopPreferences) {
-        match action {
-            SettingAction::ToggleWallpaper => {
-                preferences.aurora_wallpaper = !preferences.aurora_wallpaper;
-            }
-            SettingAction::ToggleCursor => {
-                preferences.cursor_visible = !preferences.cursor_visible;
-            }
-        }
     }
 
     if window.move_mode {
