@@ -363,8 +363,8 @@ fn content_line(
             7 => ("License: GPL-3.0-only", Color::LightGray),
             8 => ("Created by NebulaJapanese-1221", Color::LightGray),
             9 => ("Thanks to Phil Opp's OS tutorial.", Color::LightGray),
-            10 => ("Core code is under active development.", Color::Yellow),
-            _ => ("", Color::LightGray),
+            10 => ("Fork of ParvaOS by Francesco Giannice", Color::LightGray),
+            _ => ("Core code is under active development.", Color::Yellow),
         },
     }
 }

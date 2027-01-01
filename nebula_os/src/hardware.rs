@@ -183,7 +183,7 @@ impl LocalApic {
         let apic = Self { base };
         apic.write_register(0x80, 0);
         apic.write_register(0x320, 1 << 16);
-        apic.write_register(0x350, 1 << 16);
+        apic.write_register(0x350, 7 << 8);
         apic.write_register(0x360, 1 << 16);
         apic.write_register(0x370, 1 << 16);
         let spurious_vector = (apic.read_register(0xF0) & !0xFF) | 0xFF | (1 << 8);

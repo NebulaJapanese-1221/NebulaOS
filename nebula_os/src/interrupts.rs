@@ -9,8 +9,10 @@ use x86_64::PrivilegeLevel;
 pub const PIC_1_OFFSET: u8 = 32;
 pub const PIC_2_OFFSET: u8 = PIC_1_OFFSET + 8;
 
-const PIC1: u16 = 0x21;
-const PIC2: u16 = 0xA1;
+const PIC1_COMMAND: u16 = 0x20;
+const PIC2_COMMAND: u16 = 0xA0;
+const PIC1_DATA: u16 = 0x21;
+const PIC2_DATA: u16 = 0xA1;
 
 pub fn send_eoi(irq: u8) {
     crate::hardware::InterruptController::end_of_interrupt(&crate::hardware::LegacyPic, irq);
@@ -18,9 +20,9 @@ pub fn send_eoi(irq: u8) {
 
 pub(crate) fn send_pic_eoi(irq: u8) {
     if irq >= 8 {
-        unsafe { Port::new(PIC2).write(0x20u8) };
+        unsafe { Port::new(PIC2_COMMAND).write(0x20u8) };
     }
-    unsafe { Port::new(PIC1).write(0x20u8) };
+    unsafe { Port::new(PIC1_COMMAND).write(0x20u8) };
 }
 
 lazy_static! {
@@ -285,7 +287,7 @@ pub fn set_irq_handler(irq: u8, handler: fn()) {
 }
 
 pub fn set_irq_mask(irq: u8) {
-    let mut port: Port<u8> = Port::new(if irq < 8 { PIC1 } else { PIC2 });
+    let mut port: Port<u8> = Port::new(if irq < 8 { PIC1_DATA } else { PIC2_DATA });
     unsafe {
         let value = port.read() | (1 << (if irq < 8 { irq } else { irq - 8 }));
         port.write(value);
@@ -293,7 +295,7 @@ pub fn set_irq_mask(irq: u8) {
 }
 
 pub fn clear_irq_mask(irq: u8) {
-    let mut port: Port<u8> = Port::new(if irq < 8 { PIC1 } else { PIC2 });
+    let mut port: Port<u8> = Port::new(if irq < 8 { PIC1_DATA } else { PIC2_DATA });
     unsafe {
         let value = port.read() & !(1 << if irq < 8 { irq } else { irq - 8 });
         port.write(value);

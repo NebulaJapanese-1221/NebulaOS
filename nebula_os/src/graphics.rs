@@ -194,6 +194,71 @@ impl Framebuffer {
         }
     }
 
+    pub fn draw_boot_screen(&mut self, status: &str, progress: u8) {
+        self.draw_wallpaper(false);
+
+        let panel_width = self.width.saturating_sub(48).min(560);
+        let panel_height = self.height.saturating_sub(72).min(260);
+        let panel_x = self.width.saturating_sub(panel_width) / 2;
+        let panel_y = self.height.saturating_sub(panel_height) / 2;
+        self.fill_rect(panel_x, panel_y, panel_width, panel_height, [46, 73, 126]);
+        self.fill_rect(
+            panel_x + 2,
+            panel_y + 2,
+            panel_width.saturating_sub(4),
+            panel_height.saturating_sub(4),
+            [7, 13, 31],
+        );
+        self.fill_rect(panel_x + 2, panel_y + 2, panel_width.saturating_sub(4), 4, [93, 143, 235]);
+
+        let logo_x = panel_x + 66;
+        let logo_y = panel_y + panel_height / 2;
+        let logo_radius = (panel_height / 7).clamp(16, 34);
+        self.fill_circle(logo_x, logo_y, logo_radius, [15, 28, 65]);
+        self.draw_circle(logo_x, logo_y, logo_radius, [119, 171, 255]);
+        self.draw_line(
+            logo_x.saturating_sub(12),
+            logo_y + 12,
+            logo_x + 12,
+            logo_y.saturating_sub(12),
+            [126, 232, 224],
+        );
+        self.draw_line(
+            logo_x.saturating_sub(10),
+            logo_y + 4,
+            logo_x + 8,
+            logo_y + 4,
+            [180, 204, 255],
+        );
+
+        let title_x = panel_x + 122;
+        let title_y = panel_y + panel_height / 3;
+        self.draw_boot_text(title_x, title_y, "NebulaOS", [234, 242, 255], 2);
+        self.draw_boot_text(
+            title_x,
+            title_y + 42,
+            "Starting your graphical desktop",
+            [150, 183, 236],
+            1,
+        );
+        self.draw_boot_text(
+            panel_x + 32,
+            panel_y + panel_height * 2 / 3,
+            status,
+            [220, 231, 250],
+            1,
+        );
+
+        let bar_x = panel_x + 32;
+        let bar_y = panel_y + panel_height.saturating_sub(48);
+        let bar_width = panel_width.saturating_sub(64);
+        self.fill_rect(bar_x, bar_y, bar_width, 12, [29, 43, 73]);
+        self.fill_rect(bar_x, bar_y, bar_width * usize::from(progress.min(100)) / 100, 12, [92, 187, 230]);
+        self.fill_rect(bar_x, bar_y, bar_width, 1, [104, 130, 181]);
+        self.fill_rect(bar_x, bar_y + 11, bar_width, 1, [104, 130, 181]);
+        self.present();
+    }
+
     pub fn draw_app_icon(&mut self, x: usize, y: usize, icon: AppIcon) {
         self.fill_rect(x + 3, y + 4, 36, 36, [3, 8, 24]);
 
@@ -409,6 +474,30 @@ impl Framebuffer {
                 error += dx;
                 y0 += sy;
             }
+        }
+    }
+
+    fn draw_boot_text(&mut self, x: usize, y: usize, text: &str, color: [u8; 3], scale: usize) {
+        let mut cursor_x = x;
+        for character in text.bytes() {
+            let Some(glyph) = BASIC_FONTS.get(character as char) else {
+                cursor_x += 8 * scale;
+                continue;
+            };
+            for (row, bits) in glyph.iter().enumerate() {
+                for column in 0..8 {
+                    if bits & (1 << column) != 0 {
+                        self.fill_rect(
+                            cursor_x + column * scale,
+                            y + row * scale,
+                            scale,
+                            scale,
+                            color,
+                        );
+                    }
+                }
+            }
+            cursor_x += 8 * scale + scale;
         }
     }
 }

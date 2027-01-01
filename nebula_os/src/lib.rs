@@ -64,18 +64,26 @@ pub extern "C" fn kernel_main(boot_info_ptr: u64) -> ! {
     allocator::init_heap();
     memory::init(boot_info_ptr)
         .unwrap_or_else(|error| panic!("Physical memory initialization failed: {}", error));
-    hardware::init(boot_info_ptr)
-        .unwrap_or_else(|error| panic!("Hardware discovery failed: {}", error));
-    keyboard::init();
 
     let mut framebuffer = graphics::Framebuffer::from_multiboot(boot_info_ptr)
         .unwrap_or_else(|error| panic!("Framebuffer initialization failed: {}", error));
+    framebuffer.draw_boot_screen("Starting NebulaOS", 10);
+
+    framebuffer.draw_boot_screen("Discovering hardware", 28);
+    hardware::init(boot_info_ptr)
+        .unwrap_or_else(|error| panic!("Hardware discovery failed: {}", error));
+    framebuffer.draw_boot_screen("Initializing keyboard and mouse", 55);
+
+    keyboard::init();
     if let Err(error) = mouse::init(framebuffer.width(), framebuffer.height()) {
         serial_print!("PS/2 mouse initialization failed: {}\n", error);
     }
+
+    framebuffer.draw_boot_screen("Starting scheduler", 78);
     scheduler::init()
         .unwrap_or_else(|error| panic!("Scheduler initialization failed: {}", error));
 
+    framebuffer.draw_boot_screen("Starting the desktop", 100);
     serial_print!(
         "NebulaOS graphical desktop: {}x{}x{} framebuffer\n",
         framebuffer.width(),
@@ -83,6 +91,10 @@ pub extern "C" fn kernel_main(boot_info_ptr: u64) -> ! {
         framebuffer.bits_per_pixel()
     );
     x86_64::instructions::interrupts::enable();
+
+    for _ in 0..30 {
+        hlt();
+    }
 
     window_manager::wm::gui(&mut framebuffer)
 }
